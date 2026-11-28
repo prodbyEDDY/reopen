@@ -1,0 +1,11 @@
+{
+  "name": "@reopen/stats-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test src/server.test.mjs"
+  }
+}

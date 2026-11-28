@@ -1,0 +1,109 @@
+name: Reopen CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Check i18n parity (RU + EN)
+        run: pnpm i18n:check
+
+      - name: TypeScript typecheck
+        run: pnpm lint:ui
+
+      - name: Run React/Vitest UI tests
+        run: pnpm test:ui
+
+      - name: Build Desktop UI
+        run: pnpm build:ui
+
+      - name: Run Rust workspace unit & security tests
+        run: cargo test --workspace
+
+      - name: Run Rust clippy
+        run: cargo clippy --workspace --all-targets
+
+      - name: Run Anonymous Stats Server tests
+        run: node --test server/src/server.test.mjs
+
+  build-installer:
+    needs: verify
+    runs-on: windows-latest
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 & pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - run: pnpm install --frozen-lockfile
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Fetch pinned runtime binaries (winws2 + sing-box + .srs) with SHA-256 verification
+        shell: pwsh
+        run: .\resources\fetch.ps1
+
+      - name: Build ReopenService (release)
+        run: cargo build --release -p reopen-service
+
+      - name: Build Reopen Desktop NSIS installer
+        run: pnpm --filter @reopen/desktop tauri build --bundles nsis
+
+      - name: Code signing (optional — enabled when SIGNING_CERT_BASE64 secret is configured)
+        if: env.SIGNING_CERT_BASE64 != ''
+        env:
+          SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "reopen-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
+          Get-ChildItem -Path "target\release\reopen-service.exe", "target\release\bundle\nsis\*.exe" | ForEach-Object {
+            signtool.exe sign /fd SHA256 /f $pfx /p $env:SIGNING_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+          }
+          Remove-Item $pfx -Force
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: reopen-windows-x64
+          path: |
+            target/release/reopen-service.exe
+            target/release/bundle/nsis/*.exe

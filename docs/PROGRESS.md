@@ -56,3 +56,10 @@
   - `preflight_winws2_spawn` (SHA-256 проверка всех файлов `winws2/` + allowlist флагов) и `detect_missing_binaries` (экран 16 антивируса).
 - В `SettingsScreen.tsx` добавлен раскрывающийся блок «Лицензии открытого ПО» (`THIRD_PARTY_NOTICES`), а `ExportDiagnostics` в `reopen-service` подключён к генератору ZIP.
 - Проверки: `cargo test --workspace` (включая живой Win32 `ChildJobObject`, ToolHelp32 и grep-тест по ZIP), `pnpm i18n:check`, `pnpm lint:ui`, `pnpm test:ui`, `pnpm build:ui` — всё зелёное.
+
+## Этап 8 и 9 — Сервер анонимной статистики, мультизеркальный обновлятор (Ed25519), CI, NSIS и гайд бета-теста РФ (2026-11-28)
+- Создан `server/` (`src/index.mjs`, `src/server.test.mjs`, `Dockerfile`, `docker-compose.yml`): `POST /v1/report`, `GET /v1/top`, `GET /v1/health`, белый список стратегий из `catalogs/strategies.json`, порог ≥3 независимых подтверждений, rate limit, нулевое сохранение IP-адресов.
+- Созданы `scripts/sign-catalog.mjs` (Ed25519 `keygen`/`sign`/`verify`) и `crates/reopen-core/src/updater.rs` (мультизеркальное обновление каталогов с обязательной проверкой Ed25519 и автоматическим фоллбэком при подмене/блокировке зеркала).
+- Обновлены NSIS-хуки `apps/desktop/src-tauri/nsis/hooks.nsh` (ACL `%ProgramData%\Reopen`, `owner.sid`, чистая деинсталляция службы, WinDivert и автозапуска) и создан CI `.github/workflows/ci.yml` (i18n, tsc, Vitest, Vite, Rust tests, clippy, server tests, сборка установщика + шаг code signing).
+- Написаны двуязычный `README.md` (RU + EN, включая подачу ложных срабатываний в Microsoft Security Intelligence без отключения Defender, античиты, WARP) и `docs/BETA_TEST_RU.md` (пошаговая инструкция для бета-тестеров в РФ на домашнем и мобильном интернете).
+- Проверки: `cargo test --workspace` (49 тестов), `node --test server/src/server.test.mjs`, `pnpm i18n:check`, `pnpm lint:ui`, `pnpm test:ui`, `pnpm build:ui` — всё зелёное.
