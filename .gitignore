@@ -1,0 +1,23 @@
+# Dependencies & build outputs
+node_modules/
+target/
+dist/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Third-party binaries fetched by resources/fetch.ps1 (Section 3.5 & 12)
+resources/bin/
+apps/desktop/src-tauri/resources/bin/
+*.exe
+*.dll
+*.sys
+*.srs
+
+# Logs & local diagnostics
+*.log
+*.zip
+.DS_Store
+Thumbs.db
+.env
+.env.local

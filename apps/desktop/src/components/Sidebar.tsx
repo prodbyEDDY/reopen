@@ -1,0 +1,165 @@
+import React from 'react';
+import { ArrowUpRight, Power, Radar, Globe, Shield, Settings, Download } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { StatusBadge, BadgeVariant } from './StatusBadge';
+
+export type NavTab = 'home' | 'scan' | 'services' | 'vpn' | 'settings';
+
+interface SidebarProps {
+  activeTab: NavTab;
+  onSelect: (tab: NavTab) => void;
+  statusVariant: BadgeVariant;
+  statusLabel: string;
+  statusIcon?: 'auto' | 'shield' | 'spinner' | 'game' | 'none';
+  updateVersion?: string | null;
+  onInstallUpdate?: () => void;
+}
+
+const NAV_ITEMS: { id: NavTab; key: string; icon: React.ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
+  { id: 'home', key: 'nav.home', icon: Power },
+  { id: 'scan', key: 'nav.scan', icon: Radar },
+  { id: 'services', key: 'nav.services', icon: Globe },
+  { id: 'vpn', key: 'nav.vpn', icon: Shield },
+  { id: 'settings', key: 'nav.settings', icon: Settings },
+];
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  onSelect,
+  statusVariant,
+  statusLabel,
+  statusIcon = 'auto',
+  updateVersion,
+  onInstallUpdate,
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <aside
+      aria-label={t('a11y.sidebarNav')}
+      style={{
+        width: 'var(--sidebar-width)',
+        height: '100%',
+        background: 'var(--bg-sidebar)',
+        borderRight: '1px solid var(--border-subtle)',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
+        padding: '16px 12px',
+        flexShrink: 0,
+      }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        {/* Brand Logo (Reopen) */}
+        <div
+          data-tauri-drag-region
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '4px 8px',
+          }}
+        >
+          <span
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--bg-elevated)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <span
+            style={{
+              fontSize: 14,
+              fontWeight: 600,
+              letterSpacing: '-0.25px',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {t('app.name')}
+          </span>
+        </div>
+
+        {/* Navigation */}
+        <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {NAV_ITEMS.map(({ id, key, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => onSelect(id)}
+                style={{
+                  width: '100%',
+                  height: 34,
+                  padding: '0 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  background: active ? 'var(--bg-elevated)' : 'transparent',
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontSize: 13,
+                  fontWeight: active ? 500 : 400,
+                  textAlign: 'left',
+                }}
+              >
+                <Icon
+                  size={15}
+                  strokeWidth={1.5}
+                />
+                <span>{t(key)}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Bottom status + optional update card */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {updateVersion && (
+          <button
+            type="button"
+            onClick={onInstallUpdate}
+            style={{
+              width: '100%',
+              padding: '8px 10px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--bg-elevated)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              textAlign: 'left',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-primary)' }}>
+                {t('app.updateAvailable', { version: updateVersion })}
+              </span>
+              <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
+                {t('app.updateInstallHint')}
+              </span>
+            </div>
+            <Download size={13} strokeWidth={1.5} color="var(--text-secondary)" />
+          </button>
+        )}
+
+        <div style={{ padding: '4px 8px' }}>
+          <StatusBadge
+            variant={statusVariant}
+            label={statusLabel}
+            iconType={statusIcon}
+            compact
+          />
+        </div>
+      </div>
+    </aside>
+  );
+};

@@ -1,0 +1,58 @@
+{
+  "version": "2026-11-28-seed",
+  "generatedAt": "2026-11-28T08:00:00Z",
+  "services": [
+    {
+      "id": "steam",
+      "name": { "ru": "Steam", "en": "Steam" },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "VN": { "block": "dpi_sni", "since": "2024-05", "source": "local-confirmed-vn", "pinRank": 1 }
+      },
+      "infraGroup": "steam",
+      "domains": ["store.steampowered.com", "steamcommunity.com", "steamstatic.com", "steamcontent.com"],
+      "testEndpoints": ["https://store.steampowered.com/", "https://steamcommunity.com/"],
+      "protocols": ["tls"]
+    },
+    {
+      "id": "youtube",
+      "name": { "ru": "YouTube", "en": "YouTube" },
+      "icon": "play",
+      "category": "video",
+      "regions": {
+        "RU": { "block": "throttle", "since": "2024-08", "source": "ooni-ru", "pinRank": 1 }
+      },
+      "infraGroup": "google",
+      "domains": ["youtube.com", "googlevideo.com", "ytimg.com", "youtu.be"],
+      "testEndpoints": ["https://www.youtube.com/", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"],
+      "protocols": ["tls", "quic"]
+    },
+    {
+      "id": "discord",
+      "name": { "ru": "Discord", "en": "Discord" },
+      "icon": "headphones",
+      "category": "messengers",
+      "regions": {
+        "RU": { "block": "dpi_sni", "since": "2024-10", "source": "rkn-2024-10", "pinRank": 2 }
+      },
+      "infraGroup": "discord",
+      "domains": ["discord.com", "discord.gg", "discordapp.com", "discord.media"],
+      "testEndpoints": ["https://discord.com/", "https://cdn.discordapp.com/"],
+      "protocols": ["tls", "udp-voice"]
+    },
+    {
+      "id": "instagram",
+      "name": { "ru": "Instagram", "en": "Instagram" },
+      "icon": "camera",
+      "category": "social",
+      "regions": {
+        "RU": { "block": "ip_block", "since": "2022-03", "source": "rkn-2022-03", "pinRank": 3 }
+      },
+      "infraGroup": "meta",
+      "domains": ["instagram.com", "cdninstagram.com"],
+      "testEndpoints": ["https://www.instagram.com/"],
+      "protocols": ["tls"]
+    }
+  ]
+}

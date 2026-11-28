@@ -1,0 +1,13 @@
+# Reopen — Журнал прогресса (PROGRESS.md)
+
+## Этап 0 — Разведка и доработка дизайна в Pencil (2026-11-28)
+- Выгружены все базовые экраны (`00`–`08b`) из `zapret.pen` (scale 2x PNG) в `docs/design/` и зафиксированы все токены в `docs/research/design-handoff.md`.
+- Дорисованы все недостающие состояния из раздела 8.3 (`09`–`21`, включая первый запуск VN/VNPT, новую сеть + обновление, игровой режим, белые списки, конфликт WARP/VPN, нет интернета, службу, антивирус, большой каталог 60+, ошибку Happ/истёкшую подписку и EN-версии `01`, `05`, `08`) и экспортированы в `docs/design/`.
+- Проведены параллельные исследования: `docs/research/strategies.md` (45 стратегий `winws2`, allowlist, SHA-256), `docs/research/vpn-singbox.md` (`sing-box v1.14.6`, TUN/wintun, URI/подписки, лицензии), `docs/research/catalog-ru.md` (100 подтверждённых сервисов РФ), `docs/research/catalog-vn.md` (Вьетнам).
+
+## Этап 1 — Каркас: монорепо, Tauri 2 + React, токены, шрифты, i18n, трей (2026-11-28)
+- Создано монорепо `C:\reopen` (`Cargo.toml` workspace: `reopen-ipc`, `reopen-core`, `reopen-service`, `reopen-desktop`; `pnpm` workspace: `apps/desktop`).
+- Перенесены 1:1 CSS-токены из Pencil (`apps/desktop/src/styles/tokens.css`), локальные шрифты Inter и JetBrains Mono (`@fontsource`), сайдбар, кастомный Windows titlebar, хоткеи `Ctrl+1..5` / `Ctrl+Enter`, RU+EN локализация (`locales/ru.json`, `locales/en.json`, 224 ключа, проверка `scripts/check-i18n.mjs`), `AsciiCanvas` (Bayer 8×8, ≤24 fps, пауза при скрытом окне, `prefers-reduced-motion`).
+- Реализованы все экраны по дизайнам и системный трей с мини-окном `360×480`.
+- Добавлены `catalogs/strategies.json` (45 структурированных стратегий), `resources/checksums.json`, `resources/fetch.ps1`, admin-скрипты `scripts/install-service.ps1` / `scripts/uninstall-service.ps1`, `LICENSE` (GPL-3.0), `docs/PRIVACY.md`, `docs/THIRD_PARTY_NOTICES.md`, `docs/DECISIONS.md`.
+- Проверки: `pnpm i18n:check` (OK, 224 ключа), `pnpm lint:ui` (0 ошибок), `pnpm test:ui` (3/3 OK), `pnpm build:ui` (OK), `cargo test --workspace` (4/4 OK).

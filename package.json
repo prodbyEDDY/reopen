@@ -1,0 +1,16 @@
+{
+  "name": "reopen-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "dev": "pnpm --filter @reopen/desktop dev",
+    "build:ui": "pnpm --filter @reopen/desktop build",
+    "test:ui": "pnpm --filter @reopen/desktop test",
+    "lint:ui": "pnpm --filter @reopen/desktop typecheck",
+    "i18n:check": "node scripts/check-i18n.mjs",
+    "test:rust": "cargo test --workspace",
+    "build:rust": "cargo build --workspace",
+    "check": "pnpm i18n:check && pnpm lint:ui && pnpm test:ui && pnpm test:rust"
+  }
+}
