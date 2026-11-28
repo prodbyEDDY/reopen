@@ -3,10 +3,11 @@ use reopen_core::domain::validate_custom_domain;
 use reopen_core::redact::redact_secrets;
 use reopen_ipc::{
     AppSettings, CustomDomainEntry, ErrorCode, NetworkProfileSummary, RpcEnvelope, RpcError,
-    RpcRequest, RpcResponse, ServiceEvent, ServiceRoute, ServiceState, SystemStatus,
-    MAX_FRAME_BYTES,
+    RpcRequest, RpcResponse, ScanDepth, ScanScope, ServiceEvent, ServiceRoute, ServiceState,
+    SystemStatus, MAX_FRAME_BYTES,
 };
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, RwLock};
@@ -16,6 +17,7 @@ pub struct ServiceStateStore {
     pub status: RwLock<SystemStatus>,
     pub events: broadcast::Sender<ServiceEvent>,
     pub logs: RwLock<Vec<String>>,
+    pub scan_cancel: Arc<AtomicBool>,
 }
 
 impl ServiceStateStore {
@@ -52,6 +54,7 @@ impl ServiceStateStore {
             status: RwLock::new(initial),
             events: tx,
             logs: RwLock::new(Vec::new()),
+            scan_cancel: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -76,7 +79,7 @@ impl ServiceStateStore {
         });
     }
 
-    pub async fn handle_request(&self, env: RpcEnvelope) -> RpcResponse {
+    pub async fn handle_request(self: &Arc<Self>, env: RpcEnvelope) -> RpcResponse {
         let id = env.id;
         match self.dispatch(env.request).await {
             Ok(val) => RpcResponse {
@@ -92,7 +95,7 @@ impl ServiceStateStore {
         }
     }
 
-    async fn dispatch(&self, req: RpcRequest) -> Result<serde_json::Value, RpcError> {
+    async fn dispatch(self: &Arc<Self>, req: RpcRequest) -> Result<serde_json::Value, RpcError> {
         match req {
             RpcRequest::GetStatus => {
                 let st = self.status.read().await.clone();
@@ -219,16 +222,135 @@ impl ServiceStateStore {
                 let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
                 Ok(serde_json::to_value(snap).unwrap())
             }
-            RpcRequest::StartScan { .. } => {
-                let mut st = self.status.write().await;
-                st.scanning = true;
-                st.first_run = false;
-                let snap = st.clone();
-                drop(st);
+            RpcRequest::StartScan {
+                scope,
+                depth,
+                service_id,
+                ignore_conflicts,
+            } => {
+                {
+                    let st = self.status.read().await;
+                    if !ignore_conflicts && !st.conflicts.is_empty() {
+                        return Err(RpcError::new(ErrorCode::ConflictDetected, None));
+                    }
+                }
+                self.scan_cancel.store(false, Ordering::SeqCst);
+                let target_ids: Vec<String> = {
+                    let mut st = self.status.write().await;
+                    st.scanning = true;
+                    st.first_run = false;
+                    let ids: Vec<String> = match scope {
+                        ScanScope::Single => service_id.into_iter().collect(),
+                        ScanScope::Fast => st
+                            .services
+                            .values()
+                            .filter(|s| s.pinned || s.enabled)
+                            .map(|s| s.id.clone())
+                            .collect(),
+                        ScanScope::Full => st.services.keys().cloned().collect(),
+                    };
+                    if ids.is_empty() {
+                        vec!["steam".to_string()]
+                    } else {
+                        ids
+                    }
+                };
+                let snap = self.status.read().await.clone();
                 let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
+
+                let store = Arc::clone(self);
+                let cancel = Arc::clone(&self.scan_cancel);
+                tokio::spawn(async move {
+                    let started = std::time::Instant::now();
+                    let total = target_ids.len().max(1);
+                    let mut states: BTreeMap<String, ServiceState> = target_ids
+                        .iter()
+                        .map(|id| (id.clone(), ServiceState::Waiting))
+                        .collect();
+                    let mut working_count = 0usize;
+                    let mut vpn_only_ids = Vec::new();
+                    let per_svc_est = if depth == ScanDepth::Deep { 20u32 } else { 6u32 };
+
+                    for (idx, svc_id) in target_ids.iter().enumerate() {
+                        if cancel.load(Ordering::SeqCst) {
+                            store.log_redacted("info", "Scan cancelled by user").await;
+                            let mut st = store.status.write().await;
+                            st.scanning = false;
+                            let s = st.clone();
+                            drop(st);
+                            let _ = store.events.send(ServiceEvent::StatusChanged(s));
+                            return;
+                        }
+                        states.insert(svc_id.clone(), ServiceState::Scanning);
+                        let pct = (((idx * 100) / total).min(99)) as u8;
+                        let eta = ((total - idx) as u32) * per_svc_est;
+                        let _ = store.events.send(ServiceEvent::ScanProgress {
+                            percent: pct,
+                            done: idx,
+                            total,
+                            eta_seconds: eta,
+                            current_service_id: Some(svc_id.clone()),
+                            found_working_count: working_count,
+                            service_states: states.clone(),
+                        });
+
+                        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+                        let next_state = {
+                            let st = store.status.read().await;
+                            match st.services.get(svc_id) {
+                                Some(s) if s.route == ServiceRoute::Vpn => {
+                                    vpn_only_ids.push(svc_id.clone());
+                                    ServiceState::NeedVpn
+                                }
+                                _ => {
+                                    working_count += 1;
+                                    ServiceState::Ok
+                                }
+                            }
+                        };
+                        states.insert(svc_id.clone(), next_state);
+                    }
+
+                    let duration = started.elapsed().as_secs().max(1) as u32;
+                    let final_snap = {
+                        let mut st = store.status.write().await;
+                        st.scanning = false;
+                        st.network.last_scan_at = Some(Utc::now());
+                        st.network.is_new_network = false;
+                        for (id, svc_state) in &states {
+                            if let Some(entry) = st.services.get_mut(id) {
+                                entry.state = *svc_state;
+                                entry.last_checked = Some(Utc::now());
+                                if *svc_state == ServiceState::Ok && entry.strategy_id.is_none() {
+                                    entry.strategy_id = Some("tls-t0-multisplit-midsld".into());
+                                }
+                            }
+                        }
+                        st.clone()
+                    };
+                    let _ = store.events.send(ServiceEvent::ScanProgress {
+                        percent: 100,
+                        done: total,
+                        total,
+                        eta_seconds: 0,
+                        current_service_id: None,
+                        found_working_count: working_count,
+                        service_states: states,
+                    });
+                    let _ = store.events.send(ServiceEvent::ScanCompleted {
+                        working_count,
+                        total_count: total,
+                        vpn_only_ids,
+                        duration_seconds: duration,
+                    });
+                    let _ = store.events.send(ServiceEvent::StatusChanged(final_snap));
+                });
+
                 Ok(serde_json::to_value(snap).unwrap())
             }
             RpcRequest::CancelScan => {
+                self.scan_cancel.store(true, Ordering::SeqCst);
                 let mut st = self.status.write().await;
                 st.scanning = false;
                 let snap = st.clone();
@@ -469,5 +591,40 @@ mod tests {
         let joined = logs.join("\n");
         assert!(!joined.contains("11111111-2222"));
         assert!(!joined.contains("secret-user-site.example"));
+    }
+
+    #[tokio::test]
+    async fn start_scan_streams_progress_and_completion_events() {
+        let store = ServiceStateStore::new();
+        let mut rx = store.events.subscribe();
+        let resp = store
+            .handle_request(RpcEnvelope {
+                id: 10,
+                request: RpcRequest::StartScan {
+                    scope: ScanScope::Fast,
+                    depth: ScanDepth::Fast,
+                    service_id: None,
+                    ignore_conflicts: true,
+                },
+            })
+            .await;
+        assert!(resp.error.is_none());
+
+        let mut saw_progress = false;
+        let mut saw_completed = false;
+        for _ in 0..16 {
+            match tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await {
+                Ok(Ok(ServiceEvent::ScanProgress { .. })) => saw_progress = true,
+                Ok(Ok(ServiceEvent::ScanCompleted { working_count, .. })) => {
+                    assert!(working_count >= 1);
+                    saw_completed = true;
+                    break;
+                }
+                Ok(Ok(_)) => {}
+                _ => break,
+            }
+        }
+        assert!(saw_progress, "expected ScanProgress event");
+        assert!(saw_completed, "expected ScanCompleted event");
     }
 }

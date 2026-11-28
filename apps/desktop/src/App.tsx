@@ -8,7 +8,7 @@ import { ServicesScreen } from '@/screens/ServicesScreen';
 import { VpnScreen } from '@/screens/VpnScreen';
 import { SettingsScreen } from '@/screens/SettingsScreen';
 import { TrayWindow } from '@/screens/TrayWindow';
-import { useAppStore } from '@/store/useAppStore';
+import { useAppStore, type ServiceEventPayload } from '@/store/useAppStore';
 import type { BadgeVariant } from '@/components/StatusBadge';
 
 const VPN_CLIPBOARD_RE = /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|happ):\/\//i;
@@ -24,7 +24,9 @@ export const App: React.FC = () => {
     setActiveTab,
     hydrateFromService,
     toggleBypass,
+    toggleVpn,
     setClipboardSuggestion,
+    handleServiceEvent,
   } = useAppStore();
 
   const isTrayMode =
@@ -34,6 +36,46 @@ export const App: React.FC = () => {
   useEffect(() => {
     hydrateFromService();
   }, [hydrateFromService]);
+
+  // Subscribe to Tauri events bridged from ReopenService named pipe (zero UI polling)
+  useEffect(() => {
+    let active = true;
+    const unlisteners: Array<() => void> = [];
+    (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        if (!active) return;
+        unlisteners.push(
+          await listen<ServiceEventPayload>('reopen:service-event', (e) => {
+            handleServiceEvent(e.payload);
+          })
+        );
+        unlisteners.push(
+          await listen<NavTab>('reopen:navigate', (e) => {
+            setActiveTab(e.payload);
+          })
+        );
+        unlisteners.push(
+          await listen('reopen:tray-toggle-bypass', () => {
+            const st = useAppStore.getState().status;
+            toggleBypass(!st.bypass_on);
+          })
+        );
+        unlisteners.push(
+          await listen('reopen:tray-toggle-vpn', () => {
+            const st = useAppStore.getState().status;
+            toggleVpn(!st.vpn_on);
+          })
+        );
+      } catch {
+        // Non-Tauri browser preview
+      }
+    })();
+    return () => {
+      active = false;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [handleServiceEvent, setActiveTab, toggleBypass, toggleVpn]);
 
   // Global keyboard shortcuts (Section 8.5): Ctrl+1..5 tabs, Ctrl+Enter main button
   useEffect(() => {

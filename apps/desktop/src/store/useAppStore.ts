@@ -190,7 +190,34 @@ export interface AppStore {
   dismissNewNetwork: () => void;
   setClipboardSuggestion: (val: string | null) => void;
   repairService: () => Promise<void>;
+  handleServiceEvent: (evt: ServiceEventPayload) => void;
 }
+
+export type ServiceEventPayload =
+  | { event: 'statusChanged'; data: SystemStatus }
+  | {
+      event: 'scanProgress';
+      data: {
+        percent: number;
+        done: number;
+        total: number;
+        eta_seconds: number;
+        current_service_id: string | null;
+        found_working_count: number;
+        service_states: Record<string, ServiceState>;
+      };
+    }
+  | {
+      event: 'scanCompleted';
+      data: {
+        working_count: number;
+        total_count: number;
+        vpn_only_ids: string[];
+        duration_seconds: number;
+      };
+    }
+  | { event: 'logLine'; data: { level: string; timestamp: string; message: string } }
+  | { event: 'notification'; data: { code: string; service_id?: string | null } };
 
 const DEFAULT_STATUS: SystemStatus = {
   bypass_on: false,
@@ -537,5 +564,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
   repairService: async () => {
     await tauriInvoke('repair_service_elevated');
     await get().hydrateFromService();
+  },
+
+  handleServiceEvent: (evt) => {
+    if (evt.event === 'statusChanged') {
+      set({ status: evt.data, serviceConnected: true });
+    } else if (evt.event === 'scanProgress') {
+      set((s) => ({
+        scan: {
+          ...s.scan,
+          active: evt.data.percent < 100,
+          percent: evt.data.percent,
+          done: evt.data.done,
+          total: evt.data.total,
+          etaSeconds: evt.data.eta_seconds,
+          currentServiceId: evt.data.current_service_id,
+          foundWorkingCount: evt.data.found_working_count,
+          serviceStates: evt.data.service_states,
+        },
+      }));
+    } else if (evt.event === 'scanCompleted') {
+      set((s) => ({
+        scan: {
+          ...s.scan,
+          active: false,
+          completed: true,
+          percent: 100,
+          foundWorkingCount: evt.data.working_count,
+          total: evt.data.total_count,
+          vpnOnlyIds: evt.data.vpn_only_ids,
+          durationSeconds: evt.data.duration_seconds,
+        },
+      }));
+    }
   },
 }));

@@ -24,3 +24,10 @@
 - Реализован `crates/reopen-core/src/dns.rs`: атомарные снимки настроек DNS активных адаптеров (IPv4 + IPv6, DHCP/static), применение `1.1.1.1`/`8.8.8.8` + IPv6 + Win11 DoH, откат и восстановление после аварийного завершения службы.
 - Подготовлен ручной скрипт сквозной проверки на Steam во Вьетнаме `scripts/dev-steam-check.ps1` (без изменения сетевых настроек этой машины).
 - Проверки: `cargo test --workspace` — все 45 стратегий компилируются и проходят allowlist, негативные security-тесты и тесты DNS-восстановления пройдены.
+
+## Этап 4 — Сканер, классификатор, параллельная изоляция, профили сетей и событийный мост (2026-11-28)
+- Реализован `crates/reopen-core/src/scanner.rs`: детектор конфликтующих VPN/обходчиков (`warp-svc.exe`, `goodbyedpi.exe`, `winws.exe`, `openvpn.exe`, `wireguard.exe` и др.), 7-сигнальный классификатор (`dns`, `dpi_sni`, `ip_block`, `freeze` 16 КБ, `throttle` с защитой по контрольному хосту от аварий подводных кабелей, `geo_block`, `whitelist_only`), двойная верификация классического TLS 1.2/1.3 + Chrome/Kyber ML-KEM (≥128 КБ × 2 раза подряд), ранжирование стратегий и планировщик непересекающихся батчей по IP (`schedule_disjoint_batches`).
+- Реализован `crates/reopen-core/src/profiles.rs`: детерминированный SHA-256 профиль сети (`hash(MAC|SSID)`), приоритет выбора страны (ручной выбор → страна сети → регион Windows → локаль), атомарное сохранение профилей.
+- Реализован `crates/reopen-core/src/probe.rs`: асинхронные read-only пробы (JSON DoH `1.1.1.1`/`8.8.8.8`, TCP connect, QUIC v1 Initial UDP 443, потоковый HTTP GET ≥128 КБ с детекцией 16 КБ-заморозки и геоблока, определение провайдера/ASN/страны с безопасным фоллбэком, профили TLS 1.2 / TLS 1.3 / Kyber ML-KEM).
+- В `reopen-service` и `apps/desktop` (Rust + React) подключена отменяемая оркестрация `StartScan`/`CancelScan` и живая потоковая подписка `SubscribeEvents` по именованному каналу (нулевой polling в UI).
+- Проверки: `cargo test --workspace` (32/32 теста, включая локальные HTTP-моки 16 КБ freeze/геоблок/ISP и поток событий скана), `pnpm i18n:check`, `pnpm lint:ui`, `pnpm test:ui`, `pnpm build:ui` — всё зелёное.

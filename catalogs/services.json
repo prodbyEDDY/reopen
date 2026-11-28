@@ -1,58 +1,4683 @@
 {
-  "version": "2026-11-28-seed",
-  "generatedAt": "2026-11-28T08:00:00Z",
+  "schemaVersion": 1,
+  "version": "2026-11-28",
+  "generatedAt": "2026-11-28T09:00:00Z",
+  "supportedRegions": [
+    "RU",
+    "VN"
+  ],
+  "infraGroups": {
+    "google": {
+      "id": "google",
+      "name": "Google / YouTube",
+      "testEndpoints": [
+        "https://www.youtube.com/",
+        "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    "meta": {
+      "id": "meta",
+      "name": "Meta (Instagram, Facebook, WhatsApp, Threads)",
+      "testEndpoints": [
+        "https://www.instagram.com/",
+        "https://www.facebook.com/",
+        "https://web.whatsapp.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    "discord": {
+      "id": "discord",
+      "name": "Discord",
+      "testEndpoints": [
+        "https://discord.com/",
+        "https://discord.com/api/v10/gateway"
+      ],
+      "protocols": [
+        "tls",
+        "quic",
+        "udp-voice"
+      ]
+    },
+    "telegram": {
+      "id": "telegram",
+      "name": "Telegram",
+      "testEndpoints": [
+        "https://web.telegram.org/",
+        "https://telegram.org/"
+      ],
+      "protocols": [
+        "tls",
+        "udp-voice"
+      ]
+    },
+    "twitter": {
+      "id": "twitter",
+      "name": "X / Twitter",
+      "testEndpoints": [
+        "https://x.com/",
+        "https://abs.twimg.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    "cloudflare": {
+      "id": "cloudflare",
+      "name": "Cloudflare CDN",
+      "testEndpoints": [
+        "https://www.cloudflare.com/",
+        "https://speed.cloudflare.com/__down?bytes=200000"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    "hetzner": {
+      "id": "hetzner",
+      "name": "Hetzner Online",
+      "testEndpoints": [
+        "https://www.hetzner.com/",
+        "https://ash-speed.hetzner.com/100MB.bin"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "ovh": {
+      "id": "ovh",
+      "name": "OVHcloud",
+      "testEndpoints": [
+        "https://www.ovhcloud.com/",
+        "https://proof.ovh.net/files/1Mb.dat"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "digitalocean": {
+      "id": "digitalocean",
+      "name": "DigitalOcean",
+      "testEndpoints": [
+        "https://www.digitalocean.com/",
+        "https://speedtest-fra1.digitalocean.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "aws": {
+      "id": "aws",
+      "name": "Amazon AWS / CloudFront",
+      "testEndpoints": [
+        "https://aws.amazon.com/",
+        "https://d1.awsstatic.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "fastly": {
+      "id": "fastly",
+      "name": "Fastly CDN",
+      "testEndpoints": [
+        "https://www.bbc.com/",
+        "https://soundcloud.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "akamai": {
+      "id": "akamai",
+      "name": "Akamai CDN",
+      "testEndpoints": [
+        "https://www.dw.com/",
+        "https://www.akamai.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "microsoft": {
+      "id": "microsoft",
+      "name": "Microsoft / LinkedIn / Xbox",
+      "testEndpoints": [
+        "https://www.linkedin.com/",
+        "https://copilot.microsoft.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "openai": {
+      "id": "openai",
+      "name": "OpenAI",
+      "testEndpoints": [
+        "https://chatgpt.com/",
+        "https://api.openai.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    "anthropic": {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "testEndpoints": [
+        "https://claude.ai/",
+        "https://api.anthropic.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "apple": {
+      "id": "apple",
+      "name": "Apple Services",
+      "testEndpoints": [
+        "https://facetime.apple.com/"
+      ],
+      "protocols": [
+        "tls",
+        "udp-voice"
+      ]
+    },
+    "standalone": {
+      "id": "standalone",
+      "name": "Standalone Infrastructure",
+      "testEndpoints": [],
+      "protocols": [
+        "tls"
+      ]
+    },
+    "steam": {
+      "id": "steam",
+      "name": "Steam (Valve / Akamai / Fastly)",
+      "testEndpoints": [
+        "https://store.steampowered.com/",
+        "https://steamcommunity.com/",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/header.jpg"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    }
+  },
   "services": [
     {
-      "id": "steam",
-      "name": { "ru": "Steam", "en": "Steam" },
-      "icon": "gamepad-2",
-      "category": "games",
-      "regions": {
-        "VN": { "block": "dpi_sni", "since": "2024-05", "source": "local-confirmed-vn", "pinRank": 1 }
-      },
-      "infraGroup": "steam",
-      "domains": ["store.steampowered.com", "steamcommunity.com", "steamstatic.com", "steamcontent.com"],
-      "testEndpoints": ["https://store.steampowered.com/", "https://steamcommunity.com/"],
-      "protocols": ["tls"]
-    },
-    {
       "id": "youtube",
-      "name": { "ru": "YouTube", "en": "YouTube" },
+      "name": {
+        "ru": "YouTube",
+        "en": "YouTube"
+      },
       "icon": "play",
       "category": "video",
       "regions": {
-        "RU": { "block": "throttle", "since": "2024-08", "source": "ooni-ru", "pinRank": 1 }
+        "RU": {
+          "block": "throttle",
+          "since": "2024-08",
+          "source": "https://habr.com/ (троттлинг 08.2024; НСДИ-удаление 02.2026)",
+          "pinRank": 1
+        }
       },
       "infraGroup": "google",
-      "domains": ["youtube.com", "googlevideo.com", "ytimg.com", "youtu.be"],
-      "testEndpoints": ["https://www.youtube.com/", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"],
-      "protocols": ["tls", "quic"]
+      "domains": [
+        "youtube.com",
+        "youtu.be",
+        "googlevideo.com",
+        "ytimg.com",
+        "ytimg.l.google.com",
+        "yt3.ggpht.com",
+        "yt4.ggpht.com",
+        "yt3.googleusercontent.com",
+        "youtubei.googleapis.com",
+        "youtubeembeddedplayer.googleapis.com",
+        "youtube-nocookie.com",
+        "youtube-ui.l.google.com",
+        "yt-video-upload.l.google.com",
+        "wide-youtube.l.google.com",
+        "jnn-pa.googleapis.com",
+        "youtubekids.com"
+      ],
+      "testEndpoints": [
+        "https://www.youtube.com/",
+        "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+        "https://youtubei.googleapis.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ],
+      "throttleKbps": 150
+    },
+    {
+      "id": "vimeo",
+      "name": {
+        "ru": "Vimeo",
+        "en": "Vimeo"
+      },
+      "icon": "video",
+      "category": "video",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://vimeo.com/ (14.03.2022)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "vimeo.com",
+        "player.vimeo.com",
+        "vimeocdn.com",
+        "f.vimeocdn.com",
+        "i.vimeocdn.com"
+      ],
+      "testEndpoints": [
+        "https://vimeo.com/",
+        "https://player.vimeo.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "dailymotion",
+      "name": {
+        "ru": "Dailymotion",
+        "en": "Dailymotion"
+      },
+      "icon": "film",
+      "category": "video",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2017-01",
+          "source": "https://www.vedomosti.ru/ (28.01.2017)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "dailymotion.com",
+        "dmcdn.net",
+        "geo.dailymotion.com",
+        "graphql.api.dailymotion.com"
+      ],
+      "testEndpoints": [
+        "https://www.dailymotion.com/",
+        "https://geo.dailymotion.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "netflix",
+      "name": {
+        "ru": "Netflix",
+        "en": "Netflix"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.netflix.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "netflix.com",
+        "nflxext.com",
+        "nflximg.net",
+        "nflxso.net",
+        "nflxvideo.net",
+        "fast.com"
+      ],
+      "testEndpoints": [
+        "https://www.netflix.com/",
+        "https://assets.nflxext.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "crunchyroll",
+      "name": {
+        "ru": "Crunchyroll",
+        "en": "Crunchyroll"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.crunchyroll.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "crunchyroll.com",
+        "static.crunchyroll.com",
+        "beta-api.crunchyroll.com",
+        "vrv.co"
+      ],
+      "testEndpoints": [
+        "https://www.crunchyroll.com/",
+        "https://static.crunchyroll.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "disney-plus",
+      "name": {
+        "ru": "Disney+",
+        "en": "Disney+"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.disneyplus.com/ (03.2022)"
+        },
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.disneyplus.com/ (живой тест VN 28.11.2026)",
+          "pinRank": 7
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "disneyplus.com",
+        "disney-plus.net",
+        "bamgrid.com",
+        "dssott.com",
+        "www.disneyplus.com",
+        "cdn.registerdisney.go.com"
+      ],
+      "testEndpoints": [
+        "https://www.disneyplus.com/",
+        "https://global.edge.bamgrid.com/",
+        "https://www.disneyplus.com/welcome/unavailable"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "prime-video",
+      "name": {
+        "ru": "Amazon Prime Video",
+        "en": "Amazon Prime Video"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.primevideo.com/ (03.2022)"
+        },
+        "VN": {
+          "block": "geo_block",
+          "since": "2023-11",
+          "source": "https://vnexpress.net/ (11.2023); живой тест VN 28.11.2026",
+          "pinRank": 8
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "primevideo.com",
+        "atv-ps.amazon.com",
+        "pv-cdn.net",
+        "aiv-cdn.net",
+        "www.primevideo.com",
+        "aiv-delivery.net"
+      ],
+      "testEndpoints": [
+        "https://www.primevideo.com/",
+        "https://m.media-amazon.com/",
+        "https://www.primevideo.com/servicerestricted"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "twitch",
+      "name": {
+        "ru": "Twitch (качество 1080p)",
+        "en": "Twitch (1080p Quality)"
+      },
+      "icon": "radio",
+      "category": "video",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2025-06",
+          "source": "https://leave-russia.org/ (06.2025)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "twitch.tv",
+        "ttvnw.net",
+        "jtvnw.net",
+        "gql.twitch.tv",
+        "usher.ttvnw.net",
+        "static-cdn.jtvnw.net"
+      ],
+      "testEndpoints": [
+        "https://www.twitch.tv/",
+        "https://gql.twitch.tv/",
+        "https://static-cdn.jtvnw.net/"
+      ],
+      "protocols": [
+        "tls"
+      ]
     },
     {
       "id": "discord",
-      "name": { "ru": "Discord", "en": "Discord" },
-      "icon": "headphones",
+      "name": {
+        "ru": "Discord",
+        "en": "Discord"
+      },
+      "icon": "message-square",
       "category": "messengers",
       "regions": {
-        "RU": { "block": "dpi_sni", "since": "2024-10", "source": "rkn-2024-10", "pinRank": 2 }
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2024-10",
+          "source": "https://explorer.ooni.org/country/RU (08.10.2024)",
+          "pinRank": 2
+        }
       },
       "infraGroup": "discord",
-      "domains": ["discord.com", "discord.gg", "discordapp.com", "discord.media"],
-      "testEndpoints": ["https://discord.com/", "https://cdn.discordapp.com/"],
-      "protocols": ["tls", "udp-voice"]
+      "domains": [
+        "discord.com",
+        "discord.gg",
+        "discord.media",
+        "discord.app",
+        "discord.co",
+        "discord.new",
+        "discord.store",
+        "discord.status",
+        "discord.dev",
+        "dis.gd",
+        "discordapp.com",
+        "discordapp.net",
+        "discordcdn.com",
+        "discordsays.com",
+        "discordsez.com",
+        "discordpartygames.com",
+        "discord-activities.com",
+        "discordactivities.com",
+        "discord-attachments-uploads-prd.storage.googleapis.com",
+        "stable.dl2.discordapp.net"
+      ],
+      "testEndpoints": [
+        "https://discord.com/",
+        "https://discord.com/api/v10/gateway",
+        "https://cdn.discordapp.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic",
+        "udp-voice"
+      ]
+    },
+    {
+      "id": "whatsapp",
+      "name": {
+        "ru": "WhatsApp",
+        "en": "WhatsApp"
+      },
+      "icon": "message-circle",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2025-08",
+          "source": "https://habr.com/ (08.2025; НСДИ 02.2026)",
+          "pinRank": 4
+        }
+      },
+      "infraGroup": "meta",
+      "domains": [
+        "whatsapp.com",
+        "web.whatsapp.com",
+        "whatsapp.net",
+        "wa.me",
+        "mmg.whatsapp.net",
+        "media.fhel3-1.fna.whatsapp.net",
+        "fbcdn.net"
+      ],
+      "testEndpoints": [
+        "https://www.whatsapp.com/",
+        "https://web.whatsapp.com/",
+        "https://static.whatsapp.net/"
+      ],
+      "protocols": [
+        "tls",
+        "udp-voice"
+      ]
+    },
+    {
+      "id": "telegram",
+      "name": {
+        "ru": "Telegram",
+        "en": "Telegram"
+      },
+      "icon": "send",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "throttle",
+          "since": "2025-08",
+          "source": "https://habr.com/ (08.2025; 02.2026)",
+          "pinRank": 5
+        }
+      },
+      "infraGroup": "telegram",
+      "domains": [
+        "telegram.org",
+        "web.telegram.org",
+        "t.me",
+        "telegram.me",
+        "telesco.pe",
+        "cdn-telegram.org",
+        "tdesktop.com",
+        "telegra.ph"
+      ],
+      "testEndpoints": [
+        "https://telegram.org/",
+        "https://web.telegram.org/",
+        "https://t.me/"
+      ],
+      "protocols": [
+        "tls",
+        "udp-voice"
+      ],
+      "throttleKbps": 100
+    },
+    {
+      "id": "viber",
+      "name": {
+        "ru": "Viber",
+        "en": "Viber"
+      },
+      "icon": "phone",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2024-12",
+          "source": "https://www.interfax.ru/ (13.12.2024)",
+          "pinRank": 8
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "viber.com",
+        "cdn.viber.com",
+        "media.cdn.viber.com",
+        "share.cdn.viber.com",
+        "vb.me"
+      ],
+      "testEndpoints": [
+        "https://www.viber.com/",
+        "https://cdn.viber.com/"
+      ],
+      "protocols": [
+        "tls",
+        "udp-voice"
+      ]
+    },
+    {
+      "id": "signal",
+      "name": {
+        "ru": "Signal",
+        "en": "Signal"
+      },
+      "icon": "shield",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2024-08",
+          "source": "https://explorer.ooni.org/country/RU (09.08.2024)",
+          "pinRank": 9
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "signal.org",
+        "chat.signal.org",
+        "cdn.signal.org",
+        "cdn2.signal.org",
+        "cdn3.signal.org",
+        "storage.signal.org",
+        "updates.signal.org",
+        "updates2.signal.org",
+        "whispersystems.org"
+      ],
+      "testEndpoints": [
+        "https://signal.org/",
+        "https://chat.signal.org/",
+        "https://updates2.signal.org/"
+      ],
+      "protocols": [
+        "tls",
+        "udp-voice"
+      ]
+    },
+    {
+      "id": "facetime",
+      "name": {
+        "ru": "FaceTime",
+        "en": "FaceTime"
+      },
+      "icon": "video",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2025-12",
+          "source": "https://www.interfax.ru/ (12.2025)"
+        }
+      },
+      "infraGroup": "apple",
+      "domains": [
+        "facetime.apple.com",
+        "init.ess.apple.com",
+        "identity.ess.apple.com",
+        "gsp-ssl.ls.apple.com"
+      ],
+      "testEndpoints": [
+        "https://facetime.apple.com/",
+        "https://init.ess.apple.com/"
+      ],
+      "protocols": [
+        "tls",
+        "udp-voice"
+      ]
+    },
+    {
+      "id": "snapchat",
+      "name": {
+        "ru": "Snapchat",
+        "en": "Snapchat"
+      },
+      "icon": "camera",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2025-10",
+          "source": "https://www.interfax.ru/ (10.2025 / 12.2025)"
+        }
+      },
+      "infraGroup": "google",
+      "domains": [
+        "snapchat.com",
+        "snap.com",
+        "sc-cdn.net",
+        "sc-static.net",
+        "snapkit.com",
+        "app.snapchat.com"
+      ],
+      "testEndpoints": [
+        "https://www.snapchat.com/",
+        "https://web.snapchat.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "slack",
+      "name": {
+        "ru": "Slack",
+        "en": "Slack"
+      },
+      "icon": "hash",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2024-06",
+          "source": "https://therecord.media/ (06.2024)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "slack.com",
+        "slack-edge.com",
+        "slack-files.com",
+        "slack-imgs.com",
+        "slack-msgs.com",
+        "slackb.com"
+      ],
+      "testEndpoints": [
+        "https://slack.com/",
+        "https://app.slack.com/",
+        "https://a.slack-edge.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "zello",
+      "name": {
+        "ru": "Zello",
+        "en": "Zello"
+      },
+      "icon": "mic",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2017-04",
+          "source": "https://globalvoices.org/ (04.2017)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "zello.com",
+        "zello.io",
+        "zellowork.com"
+      ],
+      "testEndpoints": [
+        "https://zello.com/",
+        "https://zello.io/"
+      ],
+      "protocols": [
+        "tls",
+        "udp-voice"
+      ]
+    },
+    {
+      "id": "line",
+      "name": {
+        "ru": "LINE",
+        "en": "LINE"
+      },
+      "icon": "message-circle",
+      "category": "messengers",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2017-05",
+          "source": "https://globalvoices.org/ (05.2017)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "line.me",
+        "line-scdn.net",
+        "line-apps.com",
+        "naver.jp"
+      ],
+      "testEndpoints": [
+        "https://line.me/",
+        "https://obs.line-scdn.net/"
+      ],
+      "protocols": [
+        "tls"
+      ]
     },
     {
       "id": "instagram",
-      "name": { "ru": "Instagram", "en": "Instagram" },
-      "icon": "camera",
+      "name": {
+        "ru": "Instagram",
+        "en": "Instagram"
+      },
+      "icon": "instagram",
       "category": "social",
       "regions": {
-        "RU": { "block": "ip_block", "since": "2022-03", "source": "rkn-2022-03", "pinRank": 3 }
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://explorer.ooni.org/country/RU (14.03.2022)",
+          "pinRank": 3
+        }
       },
       "infraGroup": "meta",
-      "domains": ["instagram.com", "cdninstagram.com"],
-      "testEndpoints": ["https://www.instagram.com/"],
-      "protocols": ["tls"]
+      "domains": [
+        "instagram.com",
+        "cdninstagram.com",
+        "ig.me",
+        "fbcdn.net",
+        "i.instagram.com",
+        "graph.instagram.com",
+        "static.cdninstagram.com"
+      ],
+      "testEndpoints": [
+        "https://www.instagram.com/",
+        "https://static.cdninstagram.com/",
+        "https://i.instagram.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "x-twitter",
+      "name": {
+        "ru": "X (Twitter)",
+        "en": "X (Twitter)"
+      },
+      "icon": "at-sign",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://www.theguardian.com/ (04.03.2022)",
+          "pinRank": 7
+        }
+      },
+      "infraGroup": "twitter",
+      "domains": [
+        "x.com",
+        "twitter.com",
+        "t.co",
+        "twimg.com",
+        "abs.twimg.com",
+        "pbs.twimg.com",
+        "video.twimg.com",
+        "api.x.com",
+        "api.twitter.com",
+        "grok.com"
+      ],
+      "testEndpoints": [
+        "https://x.com/",
+        "https://twitter.com/",
+        "https://abs.twimg.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "facebook",
+      "name": {
+        "ru": "Facebook",
+        "en": "Facebook"
+      },
+      "icon": "users",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://www.theguardian.com/ (04.03.2022)",
+          "pinRank": 10
+        }
+      },
+      "infraGroup": "meta",
+      "domains": [
+        "facebook.com",
+        "fb.com",
+        "fb.me",
+        "fbcdn.net",
+        "fbsbx.com",
+        "messenger.com",
+        "m.facebook.com",
+        "static.xx.fbcdn.net"
+      ],
+      "testEndpoints": [
+        "https://www.facebook.com/",
+        "https://www.messenger.com/",
+        "https://static.xx.fbcdn.net/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "threads",
+      "name": {
+        "ru": "Threads",
+        "en": "Threads"
+      },
+      "icon": "at-sign",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2023-07",
+          "source": "https://explorer.ooni.org/country/RU (07.2023)"
+        }
+      },
+      "infraGroup": "meta",
+      "domains": [
+        "threads.net",
+        "threads.com",
+        "cdninstagram.com",
+        "fbcdn.net"
+      ],
+      "testEndpoints": [
+        "https://www.threads.net/",
+        "https://www.threads.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "linkedin",
+      "name": {
+        "ru": "LinkedIn",
+        "en": "LinkedIn"
+      },
+      "icon": "briefcase",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2016-11",
+          "source": "https://www.rferl.org/ (17.11.2016)"
+        },
+        "VN": {
+          "block": "dpi_sni",
+          "since": "2026-10",
+          "source": "https://explorer.ooni.org/country/VN (10–11.2026)",
+          "pinRank": 5
+        }
+      },
+      "infraGroup": "microsoft",
+      "domains": [
+        "linkedin.com",
+        "licdn.com",
+        "static.licdn.com",
+        "media.licdn.com",
+        "lnkd.in",
+        "www.linkedin.com"
+      ],
+      "testEndpoints": [
+        "https://www.linkedin.com/",
+        "https://static.licdn.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "bluesky",
+      "name": {
+        "ru": "Bluesky",
+        "en": "Bluesky"
+      },
+      "icon": "cloud",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dns",
+          "since": "2026-04",
+          "source": "https://explorer.ooni.org/country/RU (11.04.2026)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "bsky.app",
+        "bsky.social",
+        "bsky.network",
+        "cdn.bsky.app",
+        "video.bsky.app",
+        "api.bsky.app"
+      ],
+      "testEndpoints": [
+        "https://bsky.app/",
+        "https://public.api.bsky.app/",
+        "https://cdn.bsky.app/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "tiktok",
+      "name": {
+        "ru": "TikTok",
+        "en": "TikTok"
+      },
+      "icon": "clapperboard",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.tiktok.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "tiktok.com",
+        "tiktokcdn.com",
+        "tiktokv.com",
+        "musical.ly",
+        "byteoversea.com",
+        "ibytedtos.com"
+      ],
+      "testEndpoints": [
+        "https://www.tiktok.com/",
+        "https://sf16-website-login.neutral.ttwstatic.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "patreon",
+      "name": {
+        "ru": "Patreon",
+        "en": "Patreon"
+      },
+      "icon": "heart",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-08",
+          "source": "https://explorer.ooni.org/country/RU (07.08.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "patreon.com",
+        "patreonusercontent.com",
+        "c10.patreonusercontent.com"
+      ],
+      "testEndpoints": [
+        "https://www.patreon.com/",
+        "https://c10.patreonusercontent.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "medium",
+      "name": {
+        "ru": "Medium",
+        "en": "Medium"
+      },
+      "icon": "book-open",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2023-06",
+          "source": "https://www.interfax.com/ (01.06.2023)"
+        },
+        "VN": {
+          "block": "dpi_sni",
+          "since": "2020-03",
+          "source": "https://explorer.ooni.org/country/VN (с 03.2020)",
+          "pinRank": 4
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "medium.com",
+        "miro.medium.com",
+        "cdn-static-1.medium.com",
+        "glyph.medium.com",
+        "cdn-client.medium.com"
+      ],
+      "testEndpoints": [
+        "https://medium.com/",
+        "https://miro.medium.com/",
+        "https://cdn-client.medium.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "pixiv",
+      "name": {
+        "ru": "Pixiv",
+        "en": "Pixiv"
+      },
+      "icon": "palette",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-05",
+          "source": "https://www.interfax.ru/ (05.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "pixiv.net",
+        "pximg.net",
+        "i.pximg.net",
+        "s.pximg.net",
+        "fanbox.cc"
+      ],
+      "testEndpoints": [
+        "https://www.pixiv.net/",
+        "https://s.pximg.net/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "ao3",
+      "name": {
+        "ru": "Archive of Our Own (AO3)",
+        "en": "Archive of Our Own (AO3)"
+      },
+      "icon": "book",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2023-04",
+          "source": "https://novayagazeta.eu/ (15.04.2023)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "archiveofourown.org",
+        "archiveofourown.com",
+        "ao3.org"
+      ],
+      "testEndpoints": [
+        "https://archiveofourown.org/",
+        "https://archiveofourown.org/about"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "ficbook",
+      "name": {
+        "ru": "Фикбук",
+        "en": "Ficbook"
+      },
+      "icon": "feather",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2024-07",
+          "source": "https://novayagazeta.eu/ (12.07.2024)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "ficbook.net",
+        "assets.ficbook.net"
+      ],
+      "testEndpoints": [
+        "https://ficbook.net/",
+        "https://assets.ficbook.net/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "wattpad",
+      "name": {
+        "ru": "Wattpad",
+        "en": "Wattpad"
+      },
+      "icon": "book-open",
+      "category": "social",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://novayagazeta.eu/ (2025)"
+        },
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (живой тест VNPT 28.11.2026)",
+          "pinRank": 9
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "wattpad.com",
+        "img.wattpad.com",
+        "api.wattpad.com",
+        "wpad.io",
+        "www.wattpad.com"
+      ],
+      "testEndpoints": [
+        "https://www.wattpad.com/",
+        "https://api.wattpad.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "soundcloud",
+      "name": {
+        "ru": "SoundCloud",
+        "en": "SoundCloud"
+      },
+      "icon": "music",
+      "category": "music",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-10",
+          "source": "https://www.rferl.org/ (02.10.2022)",
+          "pinRank": 13
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "soundcloud.com",
+        "sndcdn.com",
+        "a-v2.sndcdn.com",
+        "i1.sndcdn.com",
+        "cf-hls-media.sndcdn.com",
+        "api-v2.soundcloud.com"
+      ],
+      "testEndpoints": [
+        "https://soundcloud.com/",
+        "https://a-v2.sndcdn.com/",
+        "https://api-v2.soundcloud.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "spotify",
+      "name": {
+        "ru": "Spotify",
+        "en": "Spotify"
+      },
+      "icon": "headphones",
+      "category": "music",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-04",
+          "source": "https://techcrunch.com/ (04.2022)",
+          "pinRank": 14
+        }
+      },
+      "infraGroup": "google",
+      "domains": [
+        "spotify.com",
+        "open.spotify.com",
+        "scdn.co",
+        "spotifycdn.com",
+        "audio-ak-spotify-com.akamaized.net",
+        "spclient.wg.spotify.com",
+        "apresolve.spotify.com"
+      ],
+      "testEndpoints": [
+        "https://open.spotify.com/",
+        "https://www.spotify.com/",
+        "https://apresolve.spotify.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "deezer",
+      "name": {
+        "ru": "Deezer",
+        "en": "Deezer"
+      },
+      "icon": "disc",
+      "category": "music",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://en.deezercommunity.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "deezer.com",
+        "dzcdn.net",
+        "cdns-images.dzcdn.net",
+        "api.deezer.com"
+      ],
+      "testEndpoints": [
+        "https://www.deezer.com/",
+        "https://api.deezer.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "tidal",
+      "name": {
+        "ru": "TIDAL",
+        "en": "TIDAL"
+      },
+      "icon": "music",
+      "category": "music",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://tidal.com/ (03.2022)"
+        },
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://tidal.com/supported-countries"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "tidal.com",
+        "listen.tidal.com",
+        "api.tidal.com",
+        "resources.tidal.com",
+        "auth.tidal.com"
+      ],
+      "testEndpoints": [
+        "https://tidal.com/",
+        "https://listen.tidal.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "chess-com",
+      "name": {
+        "ru": "Chess.com",
+        "en": "Chess.com"
+      },
+      "icon": "crown",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-04",
+          "source": "https://www.interfax.ru/ (24.04.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "chess.com",
+        "images.chesscomfiles.com",
+        "betacssjs.chesscomfiles.com",
+        "chesscomfiles.com"
+      ],
+      "testEndpoints": [
+        "https://www.chess.com/",
+        "https://images.chesscomfiles.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "supercell",
+      "name": {
+        "ru": "Supercell (Brawl Stars, Clash)",
+        "en": "Supercell (Brawl Stars, Clash)"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2023-03",
+          "source": "https://supercell.com/ (14.03.2023)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "supercell.com",
+        "supercellid.com",
+        "brawlstarsgame.com",
+        "clashofclans.com",
+        "clashroyale.com",
+        "game.brawlstarsgame.com",
+        "gamea.clashofclans.com",
+        "game.clashroyaleapp.com"
+      ],
+      "testEndpoints": [
+        "https://supercell.com/",
+        "https://store.supercell.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "ea",
+      "name": {
+        "ru": "EA App / Origin",
+        "en": "EA App / Origin"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.ea.com/ (04.03.2022)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "ea.com",
+        "origin.com",
+        "accounts.ea.com",
+        "api1.origin.com",
+        "origin-a.akamaihd.net"
+      ],
+      "testEndpoints": [
+        "https://www.ea.com/",
+        "https://accounts.ea.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "playstation",
+      "name": {
+        "ru": "PlayStation Store (PSN)",
+        "en": "PlayStation Store (PSN)"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.gamesradar.com/ (09.03.2022)"
+        },
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.playstation.com/ (VN не поддерживается)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "playstation.com",
+        "playstation.net",
+        "sonyentertainmentnetwork.com",
+        "store.playstation.com",
+        "my.playstation.com"
+      ],
+      "testEndpoints": [
+        "https://store.playstation.com/",
+        "https://www.playstation.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "xbox",
+      "name": {
+        "ru": "Xbox Store / Game Pass",
+        "en": "Xbox Store / Game Pass"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.pcmag.com/ (04.03.2022)"
+        }
+      },
+      "infraGroup": "microsoft",
+      "domains": [
+        "xbox.com",
+        "xboxlive.com",
+        "xboxservices.com",
+        "gamepass.com"
+      ],
+      "testEndpoints": [
+        "https://www.xbox.com/",
+        "https://xboxlive.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "nintendo",
+      "name": {
+        "ru": "Nintendo eShop",
+        "en": "Nintendo eShop"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2023-05",
+          "source": "https://www.nintendo.com/ (31.05.2023)"
+        },
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.nintendo.com/ (VN не поддерживается)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "nintendo.com",
+        "nintendo.ru",
+        "nintendo.net",
+        "ec.nintendo.com",
+        "accounts.nintendo.com"
+      ],
+      "testEndpoints": [
+        "https://www.nintendo.com/",
+        "https://accounts.nintendo.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "battlenet",
+      "name": {
+        "ru": "Battle.net (Blizzard)",
+        "en": "Battle.net (Blizzard)"
+      },
+      "icon": "swords",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.blizzard.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "battle.net",
+        "blizzard.com",
+        "bnetcmsus-a.akamaihd.net",
+        "eu.battle.net",
+        "shop.battle.net"
+      ],
+      "testEndpoints": [
+        "https://eu.shop.battle.net/",
+        "https://www.blizzard.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "epic-games",
+      "name": {
+        "ru": "Epic Games Store",
+        "en": "Epic Games Store"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://meduza.io/ (03.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "epicgames.com",
+        "store.epicgames.com",
+        "unrealengine.com",
+        "cdn1.epicgames.com",
+        "launcher-public-service-prod06.ol.epicgames.com"
+      ],
+      "testEndpoints": [
+        "https://store.epicgames.com/",
+        "https://www.epicgames.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "geforce-now",
+      "name": {
+        "ru": "GeForce NOW",
+        "en": "GeForce NOW"
+      },
+      "icon": "cloud",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2023-10",
+          "source": "https://www.tomshardware.com/ (01.10.2023)"
+        },
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://play.geforcenow.com/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "play.geforcenow.com",
+        "geforcenow.com",
+        "nvidiagrid.net"
+      ],
+      "testEndpoints": [
+        "https://play.geforcenow.com/",
+        "https://www.nvidia.com/en-us/geforce-now/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "nexusmods",
+      "name": {
+        "ru": "Nexus Mods",
+        "en": "Nexus Mods"
+      },
+      "icon": "package",
+      "category": "games",
+      "regions": {
+        "RU": {
+          "block": "freeze",
+          "since": "2025-06",
+          "source": "https://blog.cloudflare.com/russian-internet-users (09.06.2025)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "nexusmods.com",
+        "staticdelivery.nexusmods.com",
+        "api.nexusmods.com",
+        "users.nexusmods.com"
+      ],
+      "testEndpoints": [
+        "https://www.nexusmods.com/",
+        "https://staticdelivery.nexusmods.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "chatgpt",
+      "name": {
+        "ru": "ChatGPT (OpenAI)",
+        "en": "ChatGPT (OpenAI)"
+      },
+      "icon": "sparkles",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-11",
+          "source": "https://openai.com/ (11.2022; API 09.07.2024)",
+          "pinRank": 6
+        }
+      },
+      "infraGroup": "openai",
+      "domains": [
+        "chatgpt.com",
+        "openai.com",
+        "api.openai.com",
+        "auth.openai.com",
+        "auth0.openai.com",
+        "cdn.oaistatic.com",
+        "oaiusercontent.com",
+        "sora.com",
+        "sora.chatgpt.com"
+      ],
+      "testEndpoints": [
+        "https://chatgpt.com/",
+        "https://api.openai.com/",
+        "https://cdn.oaistatic.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "claude",
+      "name": {
+        "ru": "Claude (Anthropic)",
+        "en": "Claude (Anthropic)"
+      },
+      "icon": "bot",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2023-07",
+          "source": "https://www.anthropic.com/ (07.2023; 11.2026)",
+          "pinRank": 11
+        }
+      },
+      "infraGroup": "anthropic",
+      "domains": [
+        "claude.ai",
+        "anthropic.com",
+        "api.anthropic.com",
+        "console.anthropic.com",
+        "docs.anthropic.com"
+      ],
+      "testEndpoints": [
+        "https://claude.ai/",
+        "https://api.anthropic.com/",
+        "https://console.anthropic.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "gemini",
+      "name": {
+        "ru": "Google Gemini",
+        "en": "Google Gemini"
+      },
+      "icon": "sparkles",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2023-03",
+          "source": "https://ai.google.dev/ (03.2023)",
+          "pinRank": 12
+        }
+      },
+      "infraGroup": "google",
+      "domains": [
+        "gemini.google.com",
+        "aistudio.google.com",
+        "ai.google.dev",
+        "generativelanguage.googleapis.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "makersuite.google.com"
+      ],
+      "testEndpoints": [
+        "https://gemini.google.com/",
+        "https://aistudio.google.com/",
+        "https://generativelanguage.googleapis.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "notebooklm",
+      "name": {
+        "ru": "Google NotebookLM",
+        "en": "Google NotebookLM"
+      },
+      "icon": "notebook",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://notebooklm.google.com/"
+        }
+      },
+      "infraGroup": "google",
+      "domains": [
+        "notebooklm.google.com",
+        "notebooklm.google"
+      ],
+      "testEndpoints": [
+        "https://notebooklm.google.com/",
+        "https://notebooklm.google/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "microsoft-copilot",
+      "name": {
+        "ru": "Microsoft Copilot",
+        "en": "Microsoft Copilot"
+      },
+      "icon": "sparkles",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://copilot.microsoft.com/"
+        }
+      },
+      "infraGroup": "microsoft",
+      "domains": [
+        "copilot.microsoft.com",
+        "sydney.bing.com",
+        "edgeservices.bing.com"
+      ],
+      "testEndpoints": [
+        "https://copilot.microsoft.com/",
+        "https://www.bing.com/chat"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "github-copilot",
+      "name": {
+        "ru": "GitHub Copilot",
+        "en": "GitHub Copilot"
+      },
+      "icon": "code-2",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://github.com/"
+        }
+      },
+      "infraGroup": "microsoft",
+      "domains": [
+        "api.githubcopilot.com",
+        "copilot-proxy.githubusercontent.com",
+        "copilot-telemetry.githubusercontent.com",
+        "default.exp-tas.com"
+      ],
+      "testEndpoints": [
+        "https://api.githubcopilot.com/",
+        "https://copilot-proxy.githubusercontent.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "midjourney",
+      "name": {
+        "ru": "Midjourney",
+        "en": "Midjourney"
+      },
+      "icon": "image",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.midjourney.com/"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "midjourney.com",
+        "cdn.midjourney.com",
+        "alpha.midjourney.com"
+      ],
+      "testEndpoints": [
+        "https://www.midjourney.com/",
+        "https://cdn.midjourney.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "perplexity",
+      "name": {
+        "ru": "Perplexity AI",
+        "en": "Perplexity AI"
+      },
+      "icon": "search",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.perplexity.ai/"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "perplexity.ai",
+        "api.perplexity.ai",
+        "pplx-res.cloudinary.com"
+      ],
+      "testEndpoints": [
+        "https://www.perplexity.ai/",
+        "https://api.perplexity.ai/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "elevenlabs",
+      "name": {
+        "ru": "ElevenLabs",
+        "en": "ElevenLabs"
+      },
+      "icon": "audio-waveform",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://elevenlabs.io/"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "elevenlabs.io",
+        "api.elevenlabs.io"
+      ],
+      "testEndpoints": [
+        "https://elevenlabs.io/",
+        "https://api.elevenlabs.io/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "cursor",
+      "name": {
+        "ru": "Cursor IDE (AI)",
+        "en": "Cursor IDE (AI)"
+      },
+      "icon": "terminal",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2024-07",
+          "source": "https://cursor.com/ (07.2024)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "cursor.com",
+        "cursor.sh",
+        "api2.cursor.sh",
+        "api3.cursor.sh",
+        "repo42.cursor.sh"
+      ],
+      "testEndpoints": [
+        "https://www.cursor.com/",
+        "https://api2.cursor.sh/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "suno",
+      "name": {
+        "ru": "Suno AI",
+        "en": "Suno AI"
+      },
+      "icon": "music",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://suno.com/"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "suno.com",
+        "suno.ai",
+        "studio-api.suno.ai",
+        "cdn1.suno.ai",
+        "cdn2.suno.ai"
+      ],
+      "testEndpoints": [
+        "https://suno.com/",
+        "https://cdn1.suno.ai/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "runway",
+      "name": {
+        "ru": "Runway",
+        "en": "Runway"
+      },
+      "icon": "clapperboard",
+      "category": "ai",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://runwayml.com/"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "runwayml.com",
+        "app.runwayml.com",
+        "api.runwayml.com"
+      ],
+      "testEndpoints": [
+        "https://runwayml.com/",
+        "https://app.runwayml.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "notion",
+      "name": {
+        "ru": "Notion",
+        "en": "Notion"
+      },
+      "icon": "file-text",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2024-09",
+          "source": "https://www.notion.so/ (09.09.2024)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "notion.so",
+        "notion.site",
+        "notion.com",
+        "notion-static.com",
+        "msgstore.www.notion.so"
+      ],
+      "testEndpoints": [
+        "https://www.notion.so/",
+        "https://www.notion.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "miro",
+      "name": {
+        "ru": "Miro",
+        "en": "Miro"
+      },
+      "icon": "layout-dashboard",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2024-09",
+          "source": "https://miro.com/ (12.09.2024; IP-блок 10.2026)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "miro.com",
+        "mirostatic.com",
+        "realtimeboard.com"
+      ],
+      "testEndpoints": [
+        "https://miro.com/",
+        "https://mirostatic.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "canva",
+      "name": {
+        "ru": "Canva",
+        "en": "Canva"
+      },
+      "icon": "palette",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-06",
+          "source": "https://www.canva.com/ (01.06.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "canva.com",
+        "canva.cn",
+        "static.canva.com",
+        "media-public.canva.com",
+        "font-public.canva.com"
+      ],
+      "testEndpoints": [
+        "https://www.canva.com/",
+        "https://static.canva.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "atlassian",
+      "name": {
+        "ru": "Atlassian (Jira, Trello, Confluence)",
+        "en": "Atlassian (Jira, Trello, Confluence)"
+      },
+      "icon": "kanban",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-10",
+          "source": "https://www.atlassian.com/ (31.10.2022)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "atlassian.com",
+        "atlassian.net",
+        "atl-paas.net",
+        "trello.com",
+        "trellocdn.com",
+        "bitbucket.org"
+      ],
+      "testEndpoints": [
+        "https://www.atlassian.com/",
+        "https://id.atlassian.com/",
+        "https://trello.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "figma",
+      "name": {
+        "ru": "Figma",
+        "en": "Figma"
+      },
+      "icon": "pen-tool",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://leave-russia.org/ (09.03.2022)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "figma.com",
+        "static.figma.com",
+        "s3-alpha.figma.com"
+      ],
+      "testEndpoints": [
+        "https://www.figma.com/",
+        "https://static.figma.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "grammarly",
+      "name": {
+        "ru": "Grammarly",
+        "en": "Grammarly"
+      },
+      "icon": "spell-check",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-08",
+          "source": "https://freedomhouse.org/ (08.2022)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "grammarly.com",
+        "grammarly.io",
+        "capi.grammarly.com",
+        "static.grammarly.com"
+      ],
+      "testEndpoints": [
+        "https://www.grammarly.com/",
+        "https://app.grammarly.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "adobe",
+      "name": {
+        "ru": "Adobe Creative Cloud",
+        "en": "Adobe Creative Cloud"
+      },
+      "icon": "layers",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.adobe.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "adobe.com",
+        "adobe.io",
+        "adobelogin.com",
+        "creativecloud.adobe.com",
+        "cc-api-data.adobe.io",
+        "behance.net"
+      ],
+      "testEndpoints": [
+        "https://www.adobe.com/",
+        "https://creativecloud.adobe.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "autodesk",
+      "name": {
+        "ru": "Autodesk",
+        "en": "Autodesk"
+      },
+      "icon": "box",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.autodesk.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "autodesk.com",
+        "accounts.autodesk.com",
+        "manage.autodesk.com",
+        "api.autodesk.com"
+      ],
+      "testEndpoints": [
+        "https://www.autodesk.com/",
+        "https://accounts.autodesk.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "coursera",
+      "name": {
+        "ru": "Coursera",
+        "en": "Coursera"
+      },
+      "icon": "graduation-cap",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.coursera.org/ (03.2022)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "coursera.org",
+        "d3njjcbhbojbot.cloudfront.net"
+      ],
+      "testEndpoints": [
+        "https://www.coursera.org/",
+        "https://d3njjcbhbojbot.cloudfront.net/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "udemy",
+      "name": {
+        "ru": "Udemy",
+        "en": "Udemy"
+      },
+      "icon": "graduation-cap",
+      "category": "work",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.udemy.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "udemy.com",
+        "udemycdn.com",
+        "img-c.udemycdn.com"
+      ],
+      "testEndpoints": [
+        "https://www.udemy.com/",
+        "https://img-c.udemycdn.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "cloudflare-sites",
+      "name": {
+        "ru": "Сайты на Cloudflare (16 КБ)",
+        "en": "Cloudflare-hosted Sites (16KB)"
+      },
+      "icon": "cloud-lightning",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "freeze",
+          "since": "2025-06",
+          "source": "https://blog.cloudflare.com/russian-internet-users (09.06.2025)",
+          "pinRank": 15
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "cloudflare.com",
+        "cloudflare.net",
+        "cloudflare-dns.com",
+        "cloudflareinsights.com",
+        "challenges.cloudflare.com",
+        "cdnjs.cloudflare.com",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev"
+      ],
+      "testEndpoints": [
+        "https://www.cloudflare.com/",
+        "https://speed.cloudflare.com/__down?bytes=200000",
+        "https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ],
+      "throttleKbps": 16
+    },
+    {
+      "id": "hetzner",
+      "name": {
+        "ru": "Hetzner",
+        "en": "Hetzner"
+      },
+      "icon": "server",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "freeze",
+          "since": "2025-06",
+          "source": "https://ntc.party/ (06.2025)"
+        }
+      },
+      "infraGroup": "hetzner",
+      "domains": [
+        "hetzner.com",
+        "hetzner.de",
+        "hetzner.cloud",
+        "your-server.de",
+        "ash-speed.hetzner.com",
+        "fsn1-speed.hetzner.com"
+      ],
+      "testEndpoints": [
+        "https://www.hetzner.com/",
+        "https://ash-speed.hetzner.com/100MB.bin",
+        "https://fsn1-speed.hetzner.com/100MB.bin"
+      ],
+      "protocols": [
+        "tls"
+      ],
+      "throttleKbps": 16
+    },
+    {
+      "id": "ovh",
+      "name": {
+        "ru": "OVHcloud",
+        "en": "OVHcloud"
+      },
+      "icon": "server",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "freeze",
+          "since": "2025-06",
+          "source": "https://ntc.party/ (06.2025)"
+        }
+      },
+      "infraGroup": "ovh",
+      "domains": [
+        "ovhcloud.com",
+        "ovh.com",
+        "ovh.net",
+        "proof.ovh.net"
+      ],
+      "testEndpoints": [
+        "https://www.ovhcloud.com/",
+        "https://proof.ovh.net/files/1Mb.dat"
+      ],
+      "protocols": [
+        "tls"
+      ],
+      "throttleKbps": 16
+    },
+    {
+      "id": "digitalocean",
+      "name": {
+        "ru": "DigitalOcean",
+        "en": "DigitalOcean"
+      },
+      "icon": "server",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "freeze",
+          "since": "2025-06",
+          "source": "https://ntc.party/ (06.2025)"
+        }
+      },
+      "infraGroup": "digitalocean",
+      "domains": [
+        "digitalocean.com",
+        "digitaloceanspaces.com",
+        "ondigitalocean.app",
+        "speedtest-fra1.digitalocean.com"
+      ],
+      "testEndpoints": [
+        "https://www.digitalocean.com/",
+        "https://speedtest-fra1.digitalocean.com/"
+      ],
+      "protocols": [
+        "tls"
+      ],
+      "throttleKbps": 16
+    },
+    {
+      "id": "aws-cloudfront",
+      "name": {
+        "ru": "Amazon AWS / CloudFront",
+        "en": "Amazon AWS / CloudFront"
+      },
+      "icon": "cloud",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "freeze",
+          "since": "2025-06",
+          "source": "https://ntc.party/ (06.2025)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "aws.amazon.com",
+        "amazonaws.com",
+        "cloudfront.net",
+        "awsstatic.com"
+      ],
+      "testEndpoints": [
+        "https://aws.amazon.com/",
+        "https://d1.awsstatic.com/"
+      ],
+      "protocols": [
+        "tls"
+      ],
+      "throttleKbps": 16
+    },
+    {
+      "id": "jetbrains",
+      "name": {
+        "ru": "JetBrains",
+        "en": "JetBrains"
+      },
+      "icon": "code",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://leave-russia.org/ (11.03.2022)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "jetbrains.com",
+        "account.jetbrains.com",
+        "download.jetbrains.com",
+        "plugins.jetbrains.com",
+        "grazie.ai"
+      ],
+      "testEndpoints": [
+        "https://www.jetbrains.com/",
+        "https://account.jetbrains.com/",
+        "https://plugins.jetbrains.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "google-cloud",
+      "name": {
+        "ru": "Google Cloud (GCP)",
+        "en": "Google Cloud (GCP)"
+      },
+      "icon": "cloud",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://cloud.google.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "google",
+      "domains": [
+        "cloud.google.com",
+        "console.cloud.google.com",
+        "firebase.google.com",
+        "firebase.googleapis.com"
+      ],
+      "testEndpoints": [
+        "https://cloud.google.com/",
+        "https://console.cloud.google.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "oracle-cloud",
+      "name": {
+        "ru": "Oracle Cloud",
+        "en": "Oracle Cloud"
+      },
+      "icon": "database",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.oracle.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "oracle.com",
+        "oraclecloud.com",
+        "cloud.oracle.com",
+        "java.com"
+      ],
+      "testEndpoints": [
+        "https://www.oracle.com/",
+        "https://cloud.oracle.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "mongodb",
+      "name": {
+        "ru": "MongoDB Atlas",
+        "en": "MongoDB Atlas"
+      },
+      "icon": "database",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.mongodb.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "mongodb.com",
+        "cloud.mongodb.com",
+        "fastdl.mongodb.org",
+        "downloads.mongodb.org"
+      ],
+      "testEndpoints": [
+        "https://www.mongodb.com/",
+        "https://cloud.mongodb.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "nvidia-drivers",
+      "name": {
+        "ru": "Драйверы NVIDIA",
+        "en": "NVIDIA Drivers"
+      },
+      "icon": "cpu",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2024-10",
+          "source": "https://www.nvidia.com/ (10.2024)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "nvidia.com",
+        "us.download.nvidia.com",
+        "international.download.nvidia.com",
+        "gfwsl.geforce.com",
+        "services.gfe.nvidia.com"
+      ],
+      "testEndpoints": [
+        "https://www.nvidia.com/en-us/drivers/",
+        "https://international.download.nvidia.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "amd-drivers",
+      "name": {
+        "ru": "Драйверы AMD",
+        "en": "AMD Drivers"
+      },
+      "icon": "cpu",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-03",
+          "source": "https://www.amd.com/ (03.2022)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "amd.com",
+        "drivers.amd.com",
+        "download.amd.com"
+      ],
+      "testEndpoints": [
+        "https://www.amd.com/en/support/download/drivers.html",
+        "https://drivers.amd.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "microsoft-downloads",
+      "name": {
+        "ru": "Загрузки Microsoft (Windows ISO)",
+        "en": "Microsoft Downloads (Windows ISO)"
+      },
+      "icon": "download",
+      "category": "dev",
+      "regions": {
+        "RU": {
+          "block": "geo_block",
+          "since": "2022-06",
+          "source": "https://www.pcgamer.com/ (06.2022)"
+        }
+      },
+      "infraGroup": "microsoft",
+      "domains": [
+        "software.download.prss.microsoft.com",
+        "software-static.download.prss.microsoft.com",
+        "go.microsoft.com"
+      ],
+      "testEndpoints": [
+        "https://www.microsoft.com/en-us/software-download/windows11",
+        "https://software.download.prss.microsoft.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "bbc",
+      "name": {
+        "ru": "BBC News",
+        "en": "BBC News"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://explorer.ooni.org/country/RU (04.03.2022)"
+        },
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (ONI с 2000-х; OONI 2026)",
+          "pinRank": 6
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "bbc.com",
+        "bbc.co.uk",
+        "bbci.co.uk",
+        "ichef.bbci.co.uk",
+        "static.files.bbci.co.uk",
+        "www.bbc.com",
+        "www.bbc.co.uk"
+      ],
+      "testEndpoints": [
+        "https://www.bbc.com/russian",
+        "https://www.bbc.co.uk/",
+        "https://ichef.bbci.co.uk/",
+        "https://www.bbc.com/vietnamese",
+        "https://www.bbc.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "dw",
+      "name": {
+        "ru": "Deutsche Welle (DW)",
+        "en": "Deutsche Welle (DW)"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://explorer.ooni.org/country/RU (04.03.2022)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "dw.com",
+        "static.dw.com",
+        "p.dw.com"
+      ],
+      "testEndpoints": [
+        "https://www.dw.com/ru/",
+        "https://static.dw.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "meduza",
+      "name": {
+        "ru": "Медуза",
+        "en": "Meduza"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://explorer.ooni.org/country/RU (04.03.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "meduza.io",
+        "cdn.meduza.io"
+      ],
+      "testEndpoints": [
+        "https://meduza.io/",
+        "https://meduza.io/en"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "svoboda",
+      "name": {
+        "ru": "Радио Свобода (RFE/RL)",
+        "en": "Radio Free Europe (RFE/RL)"
+      },
+      "icon": "radio",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://explorer.ooni.org/country/RU (04.03.2022)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "svoboda.org",
+        "rferl.org",
+        "currenttime.tv",
+        "gdb.rferl.org"
+      ],
+      "testEndpoints": [
+        "https://www.svoboda.org/",
+        "https://www.rferl.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "euronews",
+      "name": {
+        "ru": "Euronews",
+        "en": "Euronews"
+      },
+      "icon": "globe",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://www.interfax.ru/ (21.03.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "euronews.com",
+        "ru.euronews.com",
+        "static.euronews.com"
+      ],
+      "testEndpoints": [
+        "https://ru.euronews.com/",
+        "https://www.euronews.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "mediazona",
+      "name": {
+        "ru": "Медиазона",
+        "en": "Mediazona"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-03",
+          "source": "https://explorer.ooni.org/country/RU (06.03.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "zona.media",
+        "mediazona.ca"
+      ],
+      "testEndpoints": [
+        "https://zona.media/",
+        "https://en.zona.media/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "moscow-times",
+      "name": {
+        "ru": "The Moscow Times",
+        "en": "The Moscow Times"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2022-04",
+          "source": "https://www.forbes.ru/ (15.04.2022)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "themoscowtimes.com",
+        "moscowtimes.ru",
+        "static.themoscowtimes.com"
+      ],
+      "testEndpoints": [
+        "https://www.themoscowtimes.com/",
+        "https://www.moscowtimes.ru/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "spiegel",
+      "name": {
+        "ru": "Der Spiegel",
+        "en": "Der Spiegel"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2024-06",
+          "source": "https://www.mid.ru/ (25.06.2024)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "spiegel.de",
+        "cdn.prod.www.spiegel.de"
+      ],
+      "testEndpoints": [
+        "https://www.spiegel.de/",
+        "https://www.spiegel.de/international/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "politico",
+      "name": {
+        "ru": "Politico",
+        "en": "Politico"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2024-06",
+          "source": "https://www.mid.ru/ (25.06.2024)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "politico.eu",
+        "politico.com",
+        "static.politico.com"
+      ],
+      "testEndpoints": [
+        "https://www.politico.eu/",
+        "https://www.politico.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "tor-project",
+      "name": {
+        "ru": "Tor Project",
+        "en": "Tor Project"
+      },
+      "icon": "shield",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2021-12",
+          "source": "https://explorer.ooni.org/country/RU (08.12.2021)"
+        },
+        "VN": {
+          "block": "ip_block",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI tor bootstrap VNPT 98.9%)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "torproject.org",
+        "dist.torproject.org",
+        "bridges.torproject.org",
+        "tb-manual.torproject.org",
+        "www.torproject.org"
+      ],
+      "testEndpoints": [
+        "https://www.torproject.org/",
+        "https://dist.torproject.org/",
+        "https://bridges.torproject.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "proton-mail",
+      "name": {
+        "ru": "Proton Mail",
+        "en": "Proton Mail"
+      },
+      "icon": "mail",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2020-01",
+          "source": "https://www.interfax.ru/ (29.01.2020)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "proton.me",
+        "protonmail.com",
+        "protonmail.ch",
+        "mail.proton.me",
+        "account.proton.me",
+        "drive.proton.me"
+      ],
+      "testEndpoints": [
+        "https://proton.me/",
+        "https://mail.proton.me/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "proton-vpn",
+      "name": {
+        "ru": "Proton VPN",
+        "en": "Proton VPN"
+      },
+      "icon": "lock",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "ip_block",
+          "since": "2022-06",
+          "source": "https://www.interfax.ru/ (02.06.2022)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "protonvpn.com",
+        "protonvpn.net",
+        "api.protonvpn.ch"
+      ],
+      "testEndpoints": [
+        "https://protonvpn.com/",
+        "https://api.protonvpn.ch/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "speedtest",
+      "name": {
+        "ru": "Speedtest (Ookla)",
+        "en": "Speedtest (Ookla)"
+      },
+      "icon": "gauge",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2025-07",
+          "source": "https://www.interfax.ru/ (30.07.2025)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "speedtest.net",
+        "ookla.com",
+        "ooklaserver.net",
+        "cdnst.net"
+      ],
+      "testEndpoints": [
+        "https://www.speedtest.net/",
+        "https://www.ookla.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "ooni-explorer",
+      "name": {
+        "ru": "OONI Explorer",
+        "en": "OONI Explorer"
+      },
+      "icon": "activity",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2024-09",
+          "source": "https://ooni.org/post/2024-russia-blocked-ooni-explorer/"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "ooni.org",
+        "explorer.ooni.org",
+        "api.ooni.io"
+      ],
+      "testEndpoints": [
+        "https://explorer.ooni.org/",
+        "https://ooni.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "archive-org",
+      "name": {
+        "ru": "Интернет-архив (Wayback Machine)",
+        "en": "Internet Archive (Wayback Machine)"
+      },
+      "icon": "archive",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "2015-09",
+          "source": "https://meduza.io/ (09.2015)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "archive.org",
+        "web.archive.org",
+        "ia800100.us.archive.org"
+      ],
+      "testEndpoints": [
+        "https://archive.org/",
+        "https://web.archive.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "pastebin",
+      "name": {
+        "ru": "Pastebin",
+        "en": "Pastebin"
+      },
+      "icon": "clipboard",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/RU"
+        },
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (2024–2026)",
+          "pinRank": 15
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "pastebin.com",
+        "www.pastebin.com"
+      ],
+      "testEndpoints": [
+        "https://pastebin.com/",
+        "https://pastebin.com/faq"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "cloudflare-warp",
+      "name": {
+        "ru": "Cloudflare WARP",
+        "en": "Cloudflare WARP"
+      },
+      "icon": "shield",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "ip_block",
+          "since": "2021-12",
+          "source": "https://zona.media/ (12.2021)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "one.one.one.one",
+        "1.1.1.1",
+        "engage.cloudflareclient.com",
+        "api.cloudflareclient.com",
+        "zero-trust-client.cloudflareclient.com"
+      ],
+      "testEndpoints": [
+        "https://one.one.one.one/",
+        "https://api.cloudflareclient.com/"
+      ],
+      "protocols": [
+        "tls",
+        "quic"
+      ]
+    },
+    {
+      "id": "nordvpn",
+      "name": {
+        "ru": "NordVPN",
+        "en": "NordVPN"
+      },
+      "icon": "lock",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "ip_block",
+          "since": "2021-09",
+          "source": "https://www.interfax.ru/ (02.09.2021)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "nordvpn.com",
+        "nordaccount.com",
+        "api.nordvpn.com"
+      ],
+      "testEndpoints": [
+        "https://nordvpn.com/",
+        "https://api.nordvpn.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "expressvpn",
+      "name": {
+        "ru": "ExpressVPN",
+        "en": "ExpressVPN"
+      },
+      "icon": "lock",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "ip_block",
+          "since": "2021-09",
+          "source": "https://www.interfax.ru/ (02.09.2021)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "expressvpn.com",
+        "xvtelink.com"
+      ],
+      "testEndpoints": [
+        "https://www.expressvpn.com/",
+        "https://www.expressvpn.com/support"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "surfshark",
+      "name": {
+        "ru": "Surfshark",
+        "en": "Surfshark"
+      },
+      "icon": "lock",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "ip_block",
+          "since": "не проверено",
+          "source": "https://habr.com/ (2022)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "surfshark.com",
+        "api.surfshark.com"
+      ],
+      "testEndpoints": [
+        "https://surfshark.com/",
+        "https://api.surfshark.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "mullvad",
+      "name": {
+        "ru": "Mullvad VPN",
+        "en": "Mullvad VPN"
+      },
+      "icon": "lock",
+      "category": "other",
+      "regions": {
+        "RU": {
+          "block": "ip_block",
+          "since": "не проверено",
+          "source": "https://github.com/ (2023–2024)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "mullvad.net",
+        "api.mullvad.net"
+      ],
+      "testEndpoints": [
+        "https://mullvad.net/",
+        "https://api.mullvad.net/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "steam",
+      "name": {
+        "ru": "Steam",
+        "en": "Steam"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "2024-05",
+          "source": "https://explorer.ooni.org/country/VN (05.2024; эскалация 10–11.2026)",
+          "pinRank": 1
+        }
+      },
+      "infraGroup": "steam",
+      "domains": [
+        "steampowered.com",
+        "store.steampowered.com",
+        "steamcommunity.com",
+        "steamstatic.com",
+        "shared.fastly.steamstatic.com",
+        "steamcontent.com",
+        "steamusercontent.com",
+        "steamserver.net",
+        "steam-chat.com",
+        "steamcdn-a.akamaihd.net",
+        "api.steampowered.com",
+        "checkout.steampowered.com",
+        "help.steampowered.com"
+      ],
+      "testEndpoints": [
+        "https://store.steampowered.com/",
+        "https://steamcommunity.com/",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/header.jpg",
+        "https://steamcdn-a.akamaihd.net/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "roblox",
+      "name": {
+        "ru": "Roblox (глобальный)",
+        "en": "Roblox (Global)"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "2026-06",
+          "source": "https://explorer.ooni.org/country/VN (06.2026–11.2026)",
+          "pinRank": 2
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "roblox.com",
+        "www.roblox.com",
+        "auth.roblox.com",
+        "apis.roblox.com",
+        "rbxcdn.com",
+        "tr.rbxcdn.com",
+        "thumbnails.roblox.com",
+        "create.roblox.com"
+      ],
+      "testEndpoints": [
+        "https://www.roblox.com/",
+        "https://apis.roblox.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "gamespot",
+      "name": {
+        "ru": "GameSpot / GameFAQs",
+        "en": "GameSpot / GameFAQs"
+      },
+      "icon": "gamepad-2",
+      "category": "games",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "2024-01",
+          "source": "https://explorer.ooni.org/country/VN (FPT AS18403)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "gamespot.com",
+        "www.gamespot.com",
+        "gamefaqs.gamespot.com",
+        "static.gamespot.com"
+      ],
+      "testEndpoints": [
+        "https://www.gamespot.com/",
+        "https://gamefaqs.gamespot.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "xbox-cloud-gaming",
+      "name": {
+        "ru": "Xbox Cloud Gaming (xCloud)",
+        "en": "Xbox Cloud Gaming (xCloud)"
+      },
+      "icon": "cloud",
+      "category": "games",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.xbox.com/en-US/regions"
+        }
+      },
+      "infraGroup": "microsoft",
+      "domains": [
+        "play.xbox.com",
+        "xbox.com",
+        "gssv-play-prodxhome.xboxlive.com",
+        "xhome.gssv-play-prod.xboxlive.com"
+      ],
+      "testEndpoints": [
+        "https://www.xbox.com/en-US/play",
+        "https://play.xbox.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "reddit",
+      "name": {
+        "ru": "Reddit",
+        "en": "Reddit"
+      },
+      "icon": "message-square",
+      "category": "social",
+      "regions": {
+        "VN": {
+          "block": "dns",
+          "since": "2025-01",
+          "source": "https://explorer.ooni.org/country/VN (01.2025–11.2026)",
+          "pinRank": 3
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "reddit.com",
+        "www.reddit.com",
+        "old.reddit.com",
+        "sh.reddit.com",
+        "i.redd.it",
+        "v.redd.it",
+        "preview.redd.it",
+        "redditstatic.com",
+        "redditmedia.com",
+        "oauth.reddit.com"
+      ],
+      "testEndpoints": [
+        "https://www.reddit.com/",
+        "https://old.reddit.com/",
+        "https://www.redditstatic.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "tumblr",
+      "name": {
+        "ru": "Tumblr",
+        "en": "Tumblr"
+      },
+      "icon": "hash",
+      "category": "social",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "2026-10",
+          "source": "https://explorer.ooni.org/country/VN (волна 10–11.2026)",
+          "pinRank": 10
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "tumblr.com",
+        "www.tumblr.com",
+        "assets.tumblr.com",
+        "64.media.tumblr.com",
+        "txmblr.com"
+      ],
+      "testEndpoints": [
+        "https://www.tumblr.com/",
+        "https://assets.tumblr.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "change-org",
+      "name": {
+        "ru": "Change.org",
+        "en": "Change.org"
+      },
+      "icon": "megaphone",
+      "category": "social",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (2024–2026)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "change.org",
+        "www.change.org",
+        "assets.change.org"
+      ],
+      "testEndpoints": [
+        "https://www.change.org/",
+        "https://assets.change.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "linktree",
+      "name": {
+        "ru": "Linktree",
+        "en": "Linktree"
+      },
+      "icon": "link",
+      "category": "social",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "2025-09",
+          "source": "https://explorer.ooni.org/country/VN (FPT AS18403)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "linktr.ee",
+        "api.linktr.ee",
+        "assets.production.linktr.ee"
+      ],
+      "testEndpoints": [
+        "https://linktr.ee/",
+        "https://api.linktr.ee/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "minds",
+      "name": {
+        "ru": "Minds",
+        "en": "Minds"
+      },
+      "icon": "users",
+      "category": "social",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (FPT/VNPT)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "minds.com",
+        "www.minds.com",
+        "cdn.minds.com"
+      ],
+      "testEndpoints": [
+        "https://www.minds.com/",
+        "https://cdn.minds.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "vn-independent-blogs",
+      "name": {
+        "ru": "Заблокированные блоги WordPress / Blogspot",
+        "en": "Blocked WordPress.com & Blogspot Blogs"
+      },
+      "icon": "file-text",
+      "category": "social",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (поддомены блогов)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "anhbasam.wordpress.com",
+        "doithoaionline.wordpress.com",
+        "exodusforvietnam.wordpress.com",
+        "tiengnoidanchu.wordpress.com",
+        "newosin.wordpress.com",
+        "danlambaovn.blogspot.com",
+        "bacaytruc.blogspot.com",
+        "danoanviet.blogspot.com",
+        "diendanctm.blogspot.com",
+        "huynhngocchenh.blogspot.com",
+        "lequocquan.blogspot.com"
+      ],
+      "testEndpoints": [
+        "https://anhbasam.wordpress.com/",
+        "https://danlambaovn.blogspot.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "hulu",
+      "name": {
+        "ru": "Hulu",
+        "en": "Hulu"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.hulu.com/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "hulu.com",
+        "www.hulu.com",
+        "huluim.com",
+        "hulustream.com"
+      ],
+      "testEndpoints": [
+        "https://www.hulu.com/",
+        "https://auth.hulu.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "paramount-plus",
+      "name": {
+        "ru": "Paramount+",
+        "en": "Paramount+"
+      },
+      "icon": "film",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.paramountplus.com/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "paramountplus.com",
+        "www.paramountplus.com",
+        "cbsivideo.com",
+        "cbsaavideo.com"
+      ],
+      "testEndpoints": [
+        "https://www.paramountplus.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "peacock",
+      "name": {
+        "ru": "Peacock TV",
+        "en": "Peacock TV"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.peacocktv.com/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "peacocktv.com",
+        "www.peacocktv.com",
+        "nbcuni.com"
+      ],
+      "testEndpoints": [
+        "https://www.peacocktv.com/",
+        "https://www.peacocktv.com/unavailable"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "espn-plus",
+      "name": {
+        "ru": "ESPN+",
+        "en": "ESPN+"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://plus.espn.com/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "plus.espn.com",
+        "espn.com",
+        "espncdn.com",
+        "watch.auth.api.espn.com"
+      ],
+      "testEndpoints": [
+        "https://plus.espn.com/",
+        "https://plus.espn.com/denied"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "dazn",
+      "name": {
+        "ru": "DAZN",
+        "en": "DAZN"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.dazn.com/ (VN не поддерживается)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "dazn.com",
+        "www.dazn.com",
+        "dazn-api.com",
+        "indazn.com"
+      ],
+      "testEndpoints": [
+        "https://www.dazn.com/",
+        "https://www.dazn.com/en-US/home"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "bbc-iplayer",
+      "name": {
+        "ru": "BBC iPlayer",
+        "en": "BBC iPlayer"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.bbc.co.uk/iplayer (UK-only + DPI на VNPT/FPT)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "bbc.co.uk",
+        "www.bbc.co.uk",
+        "vod-dash-uk-live.akamaized.net",
+        "aod-dash-uk-live.akamaized.net"
+      ],
+      "testEndpoints": [
+        "https://www.bbc.co.uk/iplayer",
+        "https://www.bbc.co.uk/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "tubi",
+      "name": {
+        "ru": "Tubi TV",
+        "en": "Tubi TV"
+      },
+      "icon": "film",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://tubitv.com/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "tubitv.com",
+        "www.tubitv.com",
+        "gdpr.tubi.tv",
+        "uapi.adrise.tv"
+      ],
+      "testEndpoints": [
+        "https://tubitv.com/",
+        "https://gdpr.tubi.tv/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "pluto-tv",
+      "name": {
+        "ru": "Pluto TV",
+        "en": "Pluto TV"
+      },
+      "icon": "tv",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://pluto.tv/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "pluto.tv",
+        "www.pluto.tv",
+        "service-stitcher.clusters.pluto.tv",
+        "boot.pluto.tv"
+      ],
+      "testEndpoints": [
+        "https://pluto.tv/",
+        "https://pluto.tv/intl/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "dlive",
+      "name": {
+        "ru": "DLive",
+        "en": "DLive"
+      },
+      "icon": "video",
+      "category": "video",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (05–11.2026)"
+        }
+      },
+      "infraGroup": "aws",
+      "domains": [
+        "dlive.tv",
+        "www.dlive.tv",
+        "graphigo.prd.dlive.tv",
+        "live.prd.dlive.tv"
+      ],
+      "testEndpoints": [
+        "https://dlive.tv/",
+        "https://graphigo.prd.dlive.tv/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "qobuz",
+      "name": {
+        "ru": "Qobuz",
+        "en": "Qobuz"
+      },
+      "icon": "music",
+      "category": "music",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.qobuz.com/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "qobuz.com",
+        "www.qobuz.com",
+        "play.qobuz.com",
+        "static.qobuz.com"
+      ],
+      "testEndpoints": [
+        "https://www.qobuz.com/",
+        "https://play.qobuz.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "pandora",
+      "name": {
+        "ru": "Pandora",
+        "en": "Pandora"
+      },
+      "icon": "radio",
+      "category": "music",
+      "regions": {
+        "VN": {
+          "block": "geo_block",
+          "since": "не проверено",
+          "source": "https://www.pandora.com/ (живой тест VN 28.11.2026)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "pandora.com",
+        "www.pandora.com",
+        "mediaserver-cont-dc6-2-v4v6.pandora.com"
+      ],
+      "testEndpoints": [
+        "https://www.pandora.com/",
+        "https://www.pandora.com/restricted"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "rfa",
+      "name": {
+        "ru": "Radio Free Asia (RFA Tiếng Việt)",
+        "en": "Radio Free Asia (RFA)"
+      },
+      "icon": "radio",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (ONI с 2000-х; OONI 2026)",
+          "pinRank": 11
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "rfa.org",
+        "www.rfa.org",
+        "rfagroup.org"
+      ],
+      "testEndpoints": [
+        "https://www.rfa.org/vietnamese/",
+        "https://www.rfa.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "voa",
+      "name": {
+        "ru": "Voice of America (VOA Tiếng Việt)",
+        "en": "Voice of America (VOA)"
+      },
+      "icon": "radio",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (ONI с 2000-х; OONI 2026)",
+          "pinRank": 12
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "voatiengviet.com",
+        "www.voatiengviet.com",
+        "voanews.com",
+        "www.voanews.com",
+        "gdb.voanews.com"
+      ],
+      "testEndpoints": [
+        "https://www.voatiengviet.com/",
+        "https://www.voanews.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "rfi",
+      "name": {
+        "ru": "RFI Tiếng Việt (Radio France Internationale)",
+        "en": "RFI Vietnamese"
+      },
+      "icon": "radio",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)",
+          "pinRank": 13
+        }
+      },
+      "infraGroup": "akamai",
+      "domains": [
+        "rfi.fr",
+        "www.rfi.fr",
+        "vi.rfi.fr",
+        "s.rfi.fr"
+      ],
+      "testEndpoints": [
+        "https://www.rfi.fr/vi/",
+        "https://vi.rfi.fr/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "luatkhoa",
+      "name": {
+        "ru": "Luật Khoa Tạp chí",
+        "en": "Luat Khoa Magazine"
+      },
+      "icon": "scale",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (iMAP / OONI 2026)",
+          "pinRank": 14
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "luatkhoa.com",
+        "www.luatkhoa.com",
+        "luatkhoa.org",
+        "www.luatkhoa.org"
+      ],
+      "testEndpoints": [
+        "https://www.luatkhoa.com/",
+        "https://luatkhoa.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "the-vietnamese",
+      "name": {
+        "ru": "The Vietnamese Magazine",
+        "en": "The Vietnamese Magazine"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "thevietnamese.org",
+        "www.thevietnamese.org"
+      ],
+      "testEndpoints": [
+        "https://www.thevietnamese.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "the88project",
+      "name": {
+        "ru": "The 88 Project",
+        "en": "The 88 Project"
+      },
+      "icon": "shield",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "the88project.org",
+        "www.the88project.org"
+      ],
+      "testEndpoints": [
+        "https://the88project.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "amnesty",
+      "name": {
+        "ru": "Amnesty International",
+        "en": "Amnesty International"
+      },
+      "icon": "shield",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (FPT/VNPT)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "amnesty.org",
+        "www.amnesty.org"
+      ],
+      "testEndpoints": [
+        "https://www.amnesty.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "freedom-house",
+      "name": {
+        "ru": "Freedom House",
+        "en": "Freedom House"
+      },
+      "icon": "globe",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (Viettel AS7552/AS24086)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "freedomhouse.org",
+        "www.freedomhouse.org"
+      ],
+      "testEndpoints": [
+        "https://freedomhouse.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "thoibao",
+      "name": {
+        "ru": "Thời Báo (thoibao.de)",
+        "en": "Thoi Bao (thoibao.de)"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "thoibao.de",
+        "www.thoibao.de",
+        "thoibao.com",
+        "www.thoibao.com"
+      ],
+      "testEndpoints": [
+        "https://thoibao.de/",
+        "https://thoibao.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "vietnam-thoibao",
+      "name": {
+        "ru": "Việt Nam Thời Báo (VNTB)",
+        "en": "Vietnam Thoi Bao (VNTB)"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "vietnamthoibao.org",
+        "www.vietnamthoibao.org"
+      ],
+      "testEndpoints": [
+        "https://vietnamthoibao.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "sbtn",
+      "name": {
+        "ru": "SBTN",
+        "en": "SBTN (Saigon Broadcasting TV)"
+      },
+      "icon": "tv",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "sbtn.tv",
+        "www.sbtn.tv"
+      ],
+      "testEndpoints": [
+        "https://www.sbtn.tv/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "nguoi-viet",
+      "name": {
+        "ru": "Người Việt Daily News",
+        "en": "Nguoi Viet Daily News"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "nguoi-viet.com",
+        "www.nguoi-viet.com"
+      ],
+      "testEndpoints": [
+        "https://www.nguoi-viet.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "vietbao",
+      "name": {
+        "ru": "Việt Báo",
+        "en": "Viet Bao"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "vietbao.com",
+        "www.vietbao.com"
+      ],
+      "testEndpoints": [
+        "https://vietbao.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "baotiengdan",
+      "name": {
+        "ru": "Báo Tiếng Dân",
+        "en": "Bao Tieng Dan"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "baotiengdan.com",
+        "www.baotiengdan.com"
+      ],
+      "testEndpoints": [
+        "https://baotiengdan.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "danchimviet",
+      "name": {
+        "ru": "Đàn Chim Việt",
+        "en": "Dan Chim Viet"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "danchimviet.info",
+        "www.danchimviet.info"
+      ],
+      "testEndpoints": [
+        "https://www.danchimviet.info/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "bpsos",
+      "name": {
+        "ru": "BPSOS (Boat People SOS)",
+        "en": "BPSOS (Boat People SOS)"
+      },
+      "icon": "shield",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "bpsos.org",
+        "www.bpsos.org"
+      ],
+      "testEndpoints": [
+        "https://www.bpsos.org/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "vnhrnet",
+      "name": {
+        "ru": "Vietnam Human Rights Network / Defend the Defenders",
+        "en": "Vietnam Human Rights Network / Defend the Defenders"
+      },
+      "icon": "shield",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (OONI 2026)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "vnhrnet.org",
+        "www.vnhrnet.org",
+        "vietnamhumanrights.net",
+        "www.vietnamhumanrights.net",
+        "vietnamhumanrightsdefenders.net",
+        "www.vietnamhumanrightsdefenders.net"
+      ],
+      "testEndpoints": [
+        "https://vnhrnet.org/",
+        "https://www.vietnamhumanrightsdefenders.net/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "haaretz",
+      "name": {
+        "ru": "Haaretz",
+        "en": "Haaretz"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (FPT/VNPT)"
+        }
+      },
+      "infraGroup": "fastly",
+      "domains": [
+        "haaretz.com",
+        "www.haaretz.com"
+      ],
+      "testEndpoints": [
+        "https://www.haaretz.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "taz-de",
+      "name": {
+        "ru": "Die Tageszeitung (taz.de)",
+        "en": "Die Tageszeitung (taz.de)"
+      },
+      "icon": "newspaper",
+      "category": "news",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (FPT/VNPT)"
+        }
+      },
+      "infraGroup": "standalone",
+      "domains": [
+        "taz.de",
+        "www.taz.de"
+      ],
+      "testEndpoints": [
+        "https://taz.de/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "ipfs-gateway",
+      "name": {
+        "ru": "IPFS Public Gateway (ipfs.io)",
+        "en": "IPFS Public Gateway (ipfs.io)"
+      },
+      "icon": "network",
+      "category": "dev",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (Viettel AS7552)"
+        }
+      },
+      "infraGroup": "cloudflare",
+      "domains": [
+        "ipfs.io",
+        "dweb.link",
+        "docs.ipfs.tech"
+      ],
+      "testEndpoints": [
+        "https://ipfs.io/"
+      ],
+      "protocols": [
+        "tls"
+      ]
+    },
+    {
+      "id": "google-groups",
+      "name": {
+        "ru": "Google Groups",
+        "en": "Google Groups"
+      },
+      "icon": "users",
+      "category": "work",
+      "regions": {
+        "VN": {
+          "block": "dpi_sni",
+          "since": "не проверено",
+          "source": "https://explorer.ooni.org/country/VN (FPT AS18403)"
+        }
+      },
+      "infraGroup": "google",
+      "domains": [
+        "groups.google.com"
+      ],
+      "testEndpoints": [
+        "https://groups.google.com/"
+      ],
+      "protocols": [
+        "tls"
+      ]
     }
   ]
 }

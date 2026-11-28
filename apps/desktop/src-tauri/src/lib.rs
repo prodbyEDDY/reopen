@@ -1,6 +1,6 @@
 use reopen_ipc::{
     AppSettings, DnsMode, RpcEnvelope, RpcRequest, RpcResponse, ScanDepth, ScanScope,
-    ServiceRoute, SystemStatus, VpnScope, PIPE_NAME,
+    ServiceEvent, ServiceRoute, SystemStatus, VpnScope, PIPE_NAME,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{
@@ -221,6 +221,76 @@ fn toggle_tray_popup(app: &AppHandle) {
     }
 }
 
+async fn run_event_subscription_loop(app: AppHandle) {
+    #[cfg(windows)]
+    {
+        use tokio::net::windows::named_pipe::ClientOptions;
+        let mut backoff_ms = 500u64;
+        loop {
+            match ClientOptions::new().open(PIPE_NAME) {
+                Ok(client) => {
+                    backoff_ms = 500;
+                    let (read_half, mut write_half) = tokio::io::split(client);
+                    let id = NEXT_RPC_ID.fetch_add(1, Ordering::Relaxed);
+                    let env = RpcEnvelope {
+                        id,
+                        request: RpcRequest::SubscribeEvents,
+                    };
+                    if let Ok(mut payload) = serde_json::to_string(&env) {
+                        payload.push('\n');
+                        if write_half.write_all(payload.as_bytes()).await.is_ok()
+                            && write_half.flush().await.is_ok()
+                        {
+                            let mut reader = BufReader::new(read_half);
+                            let mut line = String::new();
+                            // First line is RpcResponse ack for SubscribeEvents
+                            if reader.read_line(&mut line).await.is_ok() {
+                                loop {
+                                    line.clear();
+                                    match reader.read_line(&mut line).await {
+                                        Ok(0) | Err(_) => break,
+                                        Ok(_) => {
+                                            if let Ok(evt) =
+                                                serde_json::from_str::<ServiceEvent>(&line)
+                                            {
+                                                if let ServiceEvent::StatusChanged(ref st) = evt {
+                                                    if let Some(tray) =
+                                                        app.tray_by_id("reopen-tray")
+                                                    {
+                                                        let tip = if st.bypass_on && st.vpn_on {
+                                                            "Reopen — Bypass + VPN"
+                                                        } else if st.bypass_on {
+                                                            "Reopen — Active"
+                                                        } else if st.vpn_on {
+                                                            "Reopen — VPN"
+                                                        } else {
+                                                            "Reopen"
+                                                        };
+                                                        let _ = tray.set_tooltip(Some(tip));
+                                                    }
+                                                }
+                                                let _ = app.emit("reopen:service-event", evt);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(_) => {
+                    backoff_ms = (backoff_ms * 2).min(5_000);
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+    }
+}
+
 pub fn run() {
     let start_in_tray = std::env::args().any(|a| a == "--tray");
 
@@ -276,6 +346,12 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _ = tray_builder.build(app)?;
+
+            // Subscribe to ReopenService event stream over named pipe (Section 3.4: zero UI polling)
+            let event_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                run_event_subscription_loop(event_app).await;
+            });
 
             Ok(())
         })
