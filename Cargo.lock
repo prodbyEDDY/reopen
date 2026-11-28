@@ -3044,6 +3044,7 @@ name = "reopen-service"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "regex",
  "reopen-core",
  "reopen-ipc",
  "serde",

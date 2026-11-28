@@ -11,3 +11,10 @@
 - Реализованы все экраны по дизайнам и системный трей с мини-окном `360×480`.
 - Добавлены `catalogs/strategies.json` (45 структурированных стратегий), `resources/checksums.json`, `resources/fetch.ps1`, admin-скрипты `scripts/install-service.ps1` / `scripts/uninstall-service.ps1`, `LICENSE` (GPL-3.0), `docs/PRIVACY.md`, `docs/THIRD_PARTY_NOTICES.md`, `docs/DECISIONS.md`.
 - Проверки: `pnpm i18n:check` (OK, 224 ключа), `pnpm lint:ui` (0 ошибок), `pnpm test:ui` (3/3 OK), `pnpm build:ui` (OK), `cargo test --workspace` (4/4 OK).
+
+## Этап 2 — Служба Windows, защищённый именованный канал (ACL), DPAPI и маскировка логов (2026-11-28)
+- Реализован `crates/reopen-service`: служба `ReopenService` (`windows-service` + `--console` для локальной отладки), асинхронный JSON-RPC сервер на `\\.\pipe\reopen` с жёстким лимитом кадра `256 КБ` и потоковой подпиской `SubscribeEvents`.
+- В `acl.rs` реализована генерация защищённого SDDL (`D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;<OWNER_SID>)`) с отсечением `Everyone`/`Users`/инъекций SID и проверкой через Win32 `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
+- В `dpapi.rs` реализовано шифрование секретов VPN через Windows DPAPI (`CryptProtectData`/`CryptUnprotectData`).
+- В `reopen-core` добавлены: строгий валидатор доменов (`domain.rs`, IDN → punycode, защита от инъекций), маскировка секретов в логах (`redact.rs`), проверка SHA-256 бинарников и Ed25519-подписей каталогов (`integrity.rs`).
+- Проверки: `cargo test --workspace` — все юнит- и негативные тесты безопасности пройдены.
