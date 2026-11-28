@@ -1239,7 +1239,11 @@ impl Engine {
         }
         let mut pings: BTreeMap<String, Option<u32>> = BTreeMap::new();
         for srv in &vault.servers {
-            let proxy = reqwest::Proxy::all(format!("socks5h://{}:x@127.0.0.1:{port}", srv.id));
+            let proxy = reqwest::Proxy::all(format!(
+                "socks5h://{}:{}@127.0.0.1:{port}",
+                srv.id,
+                reopen_core::singbox::PROBE_SOCKS_PASSWORD
+            ));
             let Ok(proxy) = proxy else { continue };
             let client = reqwest::Client::builder()
                 .proxy(proxy)

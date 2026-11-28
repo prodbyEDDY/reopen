@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use thiserror::Error;
 
 pub const TUN_INTERFACE_NAME: &str = "ReopenTun";
+/// Password of the per-server users of the ephemeral latency-probe SOCKS inbound.
+pub const PROBE_SOCKS_PASSWORD: &str = "probe";
 
 #[derive(Debug, Error)]
 pub enum SingboxConfigError {
@@ -704,7 +706,7 @@ pub fn generate_ephemeral_probe_config(
     let mut rules = Vec::new();
 
     for srv in prepare_servers(servers, true) {
-        users.push(json!({ "username": srv.id, "password": "probe" }));
+        users.push(json!({ "username": srv.id, "password": PROBE_SOCKS_PASSWORD }));
         rules.push(json!({
             "auth_user": [srv.id],
             "action": "route",
