@@ -1,12 +1,18 @@
+use crate::dpapi;
 use chrono::Utc;
 use reopen_core::catalog::load_embedded_catalog;
 use reopen_core::domain::validate_custom_domain;
 use reopen_core::redact::redact_secrets;
+use reopen_core::vpn_parser::{
+    fetch_subscription_with_ua_rotation, parse_subscription_body, parse_vpn_uri, unwrap_deep_link,
+    VpnParseError, VpnServerConfig,
+};
 use reopen_ipc::{
     AppSettings, CustomDomainEntry, ErrorCode, NetworkProfileSummary, RpcEnvelope, RpcError,
     RpcRequest, RpcResponse, ScanDepth, ScanScope, ServiceEvent, ServiceRoute,
     ServiceRuntimeStatus, ServiceState, SystemStatus, MAX_FRAME_BYTES,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -14,11 +20,19 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, RwLock};
 use tracing::info;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VpnVaultPayload {
+    pub subscription_url: Option<String>,
+    pub servers: Vec<VpnServerConfig>,
+}
+
 pub struct ServiceStateStore {
     pub status: RwLock<SystemStatus>,
     pub events: broadcast::Sender<ServiceEvent>,
     pub logs: RwLock<Vec<String>>,
     pub scan_cancel: Arc<AtomicBool>,
+    /// DPAPI-encrypted VPN vault (UUIDs, passwords, subscription URLs — never stored plaintext in status/logs)
+    pub encrypted_vpn_vault: RwLock<Option<Vec<u8>>>,
 }
 
 impl ServiceStateStore {
@@ -100,7 +114,24 @@ impl ServiceStateStore {
             events: tx,
             logs: RwLock::new(Vec::new()),
             scan_cancel: Arc::new(AtomicBool::new(false)),
+            encrypted_vpn_vault: RwLock::new(None),
         })
+    }
+
+    pub async fn save_vpn_vault(&self, payload: &VpnVaultPayload) -> Result<(), RpcError> {
+        let raw = serde_json::to_vec(payload)
+            .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
+        let protected = dpapi::protect_bytes(&raw)
+            .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
+        *self.encrypted_vpn_vault.write().await = Some(protected);
+        Ok(())
+    }
+
+    pub async fn load_vpn_vault(&self) -> Option<VpnVaultPayload> {
+        let guard = self.encrypted_vpn_vault.read().await;
+        let cipher = guard.as_ref()?;
+        let plain = dpapi::unprotect_bytes(cipher).ok()?;
+        serde_json::from_slice(&plain).ok()
     }
 
     pub async fn log_redacted(&self, level: &str, raw_msg: &str) {
@@ -416,21 +447,127 @@ impl ServiceStateStore {
             }
             RpcRequest::ImportVpn { link_or_url } => {
                 // Never log raw link_or_url!
-                if link_or_url.trim().to_ascii_lowercase().starts_with("happ://") {
-                    return Err(RpcError::new(ErrorCode::VpnHappEncrypted, None));
+                let unwrapped = unwrap_deep_link(&link_or_url).map_err(|e| match e {
+                    VpnParseError::EncryptedHappFormat => {
+                        RpcError::new(ErrorCode::VpnHappEncrypted, None)
+                    }
+                    _ => RpcError::new(ErrorCode::VpnParseError, None),
+                })?;
+
+                let mut vault = self.load_vpn_vault().await.unwrap_or_default();
+                let mut sub_info = None;
+
+                if unwrapped.starts_with("http://") || unwrapped.starts_with("https://") {
+                    let client = reqwest::Client::new();
+                    let parsed = fetch_subscription_with_ua_rotation(&client, &unwrapped)
+                        .await
+                        .map_err(|e| match e {
+                            VpnParseError::EncryptedHappFormat => {
+                                RpcError::new(ErrorCode::VpnHappEncrypted, None)
+                            }
+                            _ => RpcError::new(ErrorCode::VpnParseError, None),
+                        })?;
+                    vault.subscription_url = Some(unwrapped.clone());
+                    vault.servers = parsed.servers;
+                    let fallback = url::Url::parse(&unwrapped)
+                        .ok()
+                        .and_then(|u| u.host_str().map(String::from))
+                        .unwrap_or_else(|| "Subscription".into());
+                    sub_info = Some(parsed.meta.to_info("primary", &fallback));
+                } else if let Ok(single) = parse_vpn_uri(&unwrapped) {
+                    if !vault.servers.iter().any(|s| s.id == single.id) {
+                        vault.servers.push(single);
+                    }
+                } else {
+                    let batch = parse_subscription_body(&unwrapped).map_err(|e| match e {
+                        VpnParseError::EncryptedHappFormat => {
+                            RpcError::new(ErrorCode::VpnHappEncrypted, None)
+                        }
+                        _ => RpcError::new(ErrorCode::VpnParseError, None),
+                    })?;
+                    vault.servers = batch;
                 }
-                self.log_redacted("info", "VPN import requested").await;
-                let st = self.status.read().await.clone();
-                Ok(serde_json::to_value(st).unwrap())
+
+                if vault.servers.is_empty() {
+                    return Err(RpcError::new(ErrorCode::VpnParseError, None));
+                }
+
+                self.save_vpn_vault(&vault).await?;
+
+                let summaries = vault
+                    .servers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| s.to_summary(i == 0, None))
+                    .collect();
+
+                let snap = {
+                    let mut st = self.status.write().await;
+                    st.vpn_configured = true;
+                    st.vpn_servers = summaries;
+                    if let Some(si) = sub_info {
+                        st.subscription = Some(si);
+                    }
+                    st.clone()
+                };
+                self.log_redacted(
+                    "info",
+                    &format!("Imported {} VPN server(s) into DPAPI vault", snap.vpn_servers.len()),
+                )
+                .await;
+                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
+                Ok(serde_json::to_value(snap).unwrap())
             }
-            RpcRequest::RefreshSubscription { .. } => {
-                let st = self.status.read().await.clone();
-                Ok(serde_json::to_value(st).unwrap())
+            RpcRequest::RefreshSubscription { id } => {
+                let mut vault = self
+                    .load_vpn_vault()
+                    .await
+                    .ok_or_else(|| RpcError::new(ErrorCode::VpnParseError, None))?;
+                let sub_url = vault
+                    .subscription_url
+                    .clone()
+                    .ok_or_else(|| RpcError::new(ErrorCode::VpnParseError, None))?;
+                let client = reqwest::Client::new();
+                let parsed = fetch_subscription_with_ua_rotation(&client, &sub_url)
+                    .await
+                    .map_err(|_| RpcError::new(ErrorCode::VpnParseError, None))?;
+                vault.servers = parsed.servers;
+                self.save_vpn_vault(&vault).await?;
+
+                let fallback = url::Url::parse(&sub_url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(String::from))
+                    .unwrap_or_else(|| "Subscription".into());
+                let sub_info = parsed.meta.to_info(&id, &fallback);
+                let summaries = vault
+                    .servers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| s.to_summary(i == 0, None))
+                    .collect();
+
+                let snap = {
+                    let mut st = self.status.write().await;
+                    st.vpn_servers = summaries;
+                    st.subscription = Some(sub_info);
+                    st.clone()
+                };
+                self.log_redacted("info", "Subscription refreshed").await;
+                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
+                Ok(serde_json::to_value(snap).unwrap())
             }
             RpcRequest::SelectServer { id } => {
                 let mut st = self.status.write().await;
-                for s in &mut st.vpn_servers {
-                    s.selected = s.id == id;
+                if id == "auto" {
+                    st.settings.vpn_auto_fastest = true;
+                    for (idx, s) in st.vpn_servers.iter_mut().enumerate() {
+                        s.selected = idx == 0;
+                    }
+                } else {
+                    st.settings.vpn_auto_fastest = false;
+                    for s in &mut st.vpn_servers {
+                        s.selected = s.id == id;
+                    }
                 }
                 let snap = st.clone();
                 drop(st);
@@ -455,6 +592,11 @@ impl ServiceStateStore {
                     st.vpn_configured = false;
                     st.vpn_servers.clear();
                     st.subscription = None;
+                    drop(st);
+                    *self.encrypted_vpn_vault.write().await = None;
+                    let snap = self.status.read().await.clone();
+                    let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
+                    return Ok(serde_json::to_value(snap).unwrap());
                 }
                 let snap = st.clone();
                 drop(st);
@@ -682,5 +824,38 @@ mod tests {
         }
         assert!(saw_progress, "expected ScanProgress event");
         assert!(saw_completed, "expected ScanCompleted event");
+    }
+
+    #[tokio::test]
+    async fn import_vpn_encrypts_with_dpapi_and_never_leaks_secret_to_status_or_logs() {
+        let store = ServiceStateStore::new();
+        let secret_uuid = "99999999-8888-7777-6666-555555555555";
+        let uri = format!(
+            "vless://{secret_uuid}@nl-edge.example.com:443?security=reality&pbk=SECRET_PBK_VALUE&sid=ab12&flow=xtls-rprx-vision#NL%20Amsterdam"
+        );
+        let resp = store
+            .handle_request(RpcEnvelope {
+                id: 20,
+                request: RpcRequest::ImportVpn { link_or_url: uri },
+            })
+            .await;
+        assert!(resp.error.is_none());
+        let st: SystemStatus = serde_json::from_value(resp.result.unwrap()).unwrap();
+        assert!(st.vpn_configured);
+        assert_eq!(st.vpn_servers.len(), 1);
+        assert_eq!(st.vpn_servers[0].host, "nl-edge.example.com");
+        assert_eq!(st.vpn_servers[0].country_code, "NL");
+
+        // Ensure secrets never appear in SystemStatus JSON or logs
+        let status_json = serde_json::to_string(&st).unwrap();
+        assert!(!status_json.contains(secret_uuid));
+        assert!(!status_json.contains("SECRET_PBK_VALUE"));
+        let logs = store.logs.read().await.join("\n");
+        assert!(!logs.contains(secret_uuid));
+        assert!(!logs.contains("SECRET_PBK_VALUE"));
+
+        // Vault must decrypt back via DPAPI
+        let vault = store.load_vpn_vault().await.unwrap();
+        assert_eq!(vault.servers.len(), 1);
     }
 }

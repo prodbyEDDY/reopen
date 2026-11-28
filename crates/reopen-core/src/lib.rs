@@ -10,7 +10,9 @@ pub mod probe;
 pub mod profiles;
 pub mod redact;
 pub mod scanner;
+pub mod singbox;
 pub mod strategy;
+pub mod vpn_parser;
 
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 

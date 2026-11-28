@@ -15,5 +15,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 chrono = { workspace = true }
 regex = { workspace = true }
+reqwest = { workspace = true }
+url = { workspace = true }
 windows-service = { workspace = true }
 windows-sys = { workspace = true }
