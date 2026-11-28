@@ -2,9 +2,11 @@
 //! scanner & classifier, VPN link/subscription parsers, sing-box config generator,
 //! catalog signature verification, and diagnostics redaction.
 
+pub mod dns;
 pub mod domain;
 pub mod integrity;
 pub mod redact;
+pub mod strategy;
 
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 

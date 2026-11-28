@@ -18,3 +18,9 @@
 - В `dpapi.rs` реализовано шифрование секретов VPN через Windows DPAPI (`CryptProtectData`/`CryptUnprotectData`).
 - В `reopen-core` добавлены: строгий валидатор доменов (`domain.rs`, IDN → punycode, защита от инъекций), маскировка секретов в логах (`redact.rs`), проверка SHA-256 бинарников и Ed25519-подписей каталогов (`integrity.rs`).
 - Проверки: `cargo test --workspace` — все юнит- и негативные тесты безопасности пройдены.
+
+## Этап 3 — Обход (`winws2`), строгий allowlist аргументов и Безопасный DNS (IPv4 + IPv6) (2026-11-28)
+- Реализован `crates/reopen-core/src/strategy.rs`: загрузка всех 45 структурированных стратегий из `catalogs/strategies.json`, компиляция multi-profile аргументов `winws2.exe` (`--new`, `--hostlist`, `--ipset-exclude-ip`, `--wf-raw-filter` для изоляции Wintun/VPN и параллельных воркеров скана) и независимый валидатор allowlist (`validate_winws2_args`, блокирующий `luaexec`, `fool`, inline `--lua-init`, `--wf-raw`, `--wf-save`, path traversal).
+- Реализован `crates/reopen-core/src/dns.rs`: атомарные снимки настроек DNS активных адаптеров (IPv4 + IPv6, DHCP/static), применение `1.1.1.1`/`8.8.8.8` + IPv6 + Win11 DoH, откат и восстановление после аварийного завершения службы.
+- Подготовлен ручной скрипт сквозной проверки на Steam во Вьетнаме `scripts/dev-steam-check.ps1` (без изменения сетевых настроек этой машины).
+- Проверки: `cargo test --workspace` — все 45 стратегий компилируются и проходят allowlist, негативные security-тесты и тесты DNS-восстановления пройдены.
