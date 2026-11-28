@@ -3303,7 +3303,6 @@
       "infraGroup": "cloudflare",
       "domains": [
         "one.one.one.one",
-        "1.1.1.1",
         "engage.cloudflareclient.com",
         "api.cloudflareclient.com",
         "zero-trust-client.cloudflareclient.com"

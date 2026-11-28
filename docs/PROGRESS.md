@@ -31,3 +31,10 @@
 - Реализован `crates/reopen-core/src/probe.rs`: асинхронные read-only пробы (JSON DoH `1.1.1.1`/`8.8.8.8`, TCP connect, QUIC v1 Initial UDP 443, потоковый HTTP GET ≥128 КБ с детекцией 16 КБ-заморозки и геоблока, определение провайдера/ASN/страны с безопасным фоллбэком, профили TLS 1.2 / TLS 1.3 / Kyber ML-KEM).
 - В `reopen-service` и `apps/desktop` (Rust + React) подключена отменяемая оркестрация `StartScan`/`CancelScan` и живая потоковая подписка `SubscribeEvents` по именованному каналу (нулевой polling в UI).
 - Проверки: `cargo test --workspace` (32/32 теста, включая локальные HTTP-моки 16 КБ freeze/геоблок/ISP и поток событий скана), `pnpm i18n:check`, `pnpm lint:ui`, `pnpm test:ui`, `pnpm build:ui` — всё зелёное.
+
+## Этап 5 — Полный каталог сервисов РФ (100) + Вьетнам (54), JSON-схемы и экран «Сервисы» (2026-11-28)
+- Смержены проверенные исследовательские каталоги `docs/research/catalog-ru.md` (100 сервисов РФ) и `docs/research/catalog-vn.md` (54 сервиса Вьетнама; 12 пересечений) в единый `catalogs/services.json` (**142 уникальных сервиса**, 18 `infraGroups`, 10 категорий, RU+EN названия, источники и даты у каждого).
+- Добавлены JSON-схемы `catalogs/services.schema.json` и `catalogs/strategies.schema.json`.
+- Реализован `crates/reopen-core/src/catalog.rs` с компиляционной проверкой инвариантов (уникальные ID, валидные домены, HTTPS `testEndpoints`, 50–100 сервисов на страну, топ-6 `pinRank` для RU и VN, группировка `infraGroup`).
+- В `ServiceIcon.tsx` добавлен маппинг всех 65 Lucide-иконок каталога (без сторонних логотипов); `reopen-service` и `useAppStore` гидрируют каталог и синхронизируют закреплённые сервисы/маршруты при переключении страны (`country_override`).
+- Проверки: `cargo test --workspace`, `pnpm i18n:check`, `pnpm lint:ui`, `pnpm test:ui`, `pnpm build:ui` — всё зелёное.

@@ -1,43 +1,20 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import './i18n';
 import i18n from './i18n';
 import { App } from './App';
-import { useAppStore } from './store/useAppStore';
+import { useAppStore, CatalogService } from './store/useAppStore';
+import realCatalog from '@catalogs/services.json';
+
+// Silence jsdom canvas getContext warning in unit tests
+HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
 describe('Reopen UI', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('ru');
+    const parsed = realCatalog as unknown as { services: CatalogService[] };
     useAppStore.setState({ activeTab: 'home', vpnImportError: null });
-    useAppStore.getState().setCatalog([
-      {
-        id: 'steam',
-        name: { ru: 'Steam', en: 'Steam' },
-        icon: 'gamepad-2',
-        category: 'games',
-        regions: {
-          VN: { block: 'dpi_sni', since: '2024-05', source: 'confirmed-local', pinRank: 1 },
-        },
-        infraGroup: 'steam',
-        domains: ['store.steampowered.com', 'steamcommunity.com'],
-        testEndpoints: ['https://store.steampowered.com/'],
-        protocols: ['tls'],
-      },
-      {
-        id: 'instagram',
-        name: { ru: 'Instagram', en: 'Instagram' },
-        icon: 'camera',
-        category: 'social',
-        regions: {
-          RU: { block: 'ip_block', since: '2022-03', source: 'rkn', pinRank: 6 },
-          VN: { block: 'ip_block', since: '2025-01', source: 'test', pinRank: 2 },
-        },
-        infraGroup: 'meta',
-        domains: ['instagram.com'],
-        testEndpoints: ['https://www.instagram.com/'],
-        protocols: ['tls'],
-      },
-    ]);
+    useAppStore.getState().setCatalog(parsed.services);
   });
 
   it('renders Reopen home screen with square bypass CTA and VPN panel', () => {
@@ -46,6 +23,23 @@ describe('Reopen UI', () => {
     expect(screen.getByText('Включить')).toBeTruthy();
     expect(screen.getByText('Обход')).toBeTruthy();
     expect(screen.getByText('Добавить ссылку')).toBeTruthy();
+  });
+
+  it('loads full verified RU (100) and VN (54) catalogs and switches country cleanly', async () => {
+    const services = useAppStore.getState().catalog;
+    const ruCount = services.filter((s) => Boolean(s.regions.RU)).length;
+    const vnCount = services.filter((s) => Boolean(s.regions.VN)).length;
+    expect(ruCount).toBe(100);
+    expect(vnCount).toBe(54);
+
+    useAppStore.setState({ activeTab: 'services' });
+    render(<App />);
+    expect(screen.getByText(/54/)).toBeTruthy();
+
+    await act(async () => {
+      await useAppStore.getState().updateSettings({ country_override: 'RU' });
+    });
+    expect(screen.getByText(/100/)).toBeTruthy();
   });
 
   it('switches tabs via Ctrl+1..5 shortcuts and updates language to EN', async () => {

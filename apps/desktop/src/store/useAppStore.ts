@@ -532,9 +532,31 @@ export const useAppStore = create<AppStore>((set, get) => ({
       await i18n.changeLanguage(lang);
     }
     const res = await tauriInvoke<SystemStatus>('ipc_set_settings', { settings: nextSettings });
-    set({
-      status: res ?? { ...cur, settings: nextSettings },
-    });
+    const updatedStatus = res ?? { ...cur, settings: nextSettings };
+    set({ status: updatedStatus });
+    // Re-sync default pins & routes when country override changes (Section 6.5)
+    if (patch.country_override !== undefined) {
+      const country = nextSettings.country_override || updatedStatus.network.country_code || 'VN';
+      const nextServices: Record<string, ServiceRuntimeStatus> = { ...updatedStatus.services };
+      for (const svc of get().catalog) {
+        const reg = svc.regions[country];
+        if (reg) {
+          const isVpnOnly = reg.block === 'ip_block' || reg.block === 'geo_block';
+          const pinned = reg.pinRank !== undefined && reg.pinRank <= 6;
+          const prev = nextServices[svc.id];
+          nextServices[svc.id] = {
+            id: svc.id,
+            state: isVpnOnly ? (reg.block === 'geo_block' ? 'geo_block' : 'need_vpn') : (prev?.state ?? 'waiting'),
+            route: isVpnOnly ? 'vpn' : 'bypass',
+            enabled: pinned && !isVpnOnly,
+            pinned,
+            strategy_id: prev?.strategy_id ?? null,
+            last_checked: prev?.last_checked ?? null,
+          };
+        }
+      }
+      set({ status: { ...updatedStatus, services: nextServices } });
+    }
   },
 
   exportDiagnostics: async () => {

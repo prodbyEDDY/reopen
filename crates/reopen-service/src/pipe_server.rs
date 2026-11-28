@@ -1,10 +1,11 @@
 use chrono::Utc;
+use reopen_core::catalog::load_embedded_catalog;
 use reopen_core::domain::validate_custom_domain;
 use reopen_core::redact::redact_secrets;
 use reopen_ipc::{
     AppSettings, CustomDomainEntry, ErrorCode, NetworkProfileSummary, RpcEnvelope, RpcError,
-    RpcRequest, RpcResponse, ScanDepth, ScanScope, ServiceEvent, ServiceRoute, ServiceState,
-    SystemStatus, MAX_FRAME_BYTES,
+    RpcRequest, RpcResponse, ScanDepth, ScanScope, ServiceEvent, ServiceRoute,
+    ServiceRuntimeStatus, ServiceState, SystemStatus, MAX_FRAME_BYTES,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,8 +22,52 @@ pub struct ServiceStateStore {
 }
 
 impl ServiceStateStore {
+    fn build_services_map(country: &str) -> (String, BTreeMap<String, ServiceRuntimeStatus>) {
+        let mut map = BTreeMap::new();
+        let mut version = "2026-11-28".to_string();
+        if let Ok(cat) = load_embedded_catalog() {
+            version = cat.version.clone();
+            for svc in &cat.services {
+                let reg = svc.regions.get(country);
+                let is_vpn_only = reg.map(|r| r.is_vpn_only()).unwrap_or(false);
+                let pinned = reg.and_then(|r| r.pin_rank).map(|r| r <= 6).unwrap_or(false);
+                let state = if let Some(r) = reg {
+                    if r.block == "geo_block" {
+                        ServiceState::GeoBlock
+                    } else if r.block == "ip_block" {
+                        ServiceState::NeedVpn
+                    } else {
+                        ServiceState::Waiting
+                    }
+                } else {
+                    ServiceState::Waiting
+                };
+                map.insert(
+                    svc.id.clone(),
+                    ServiceRuntimeStatus {
+                        id: svc.id.clone(),
+                        state,
+                        route: if is_vpn_only {
+                            ServiceRoute::Vpn
+                        } else {
+                            ServiceRoute::Bypass
+                        },
+                        enabled: pinned && !is_vpn_only,
+                        pinned,
+                        strategy_id: None,
+                        classification: None,
+                        last_checked: None,
+                    },
+                );
+            }
+        }
+        (version, map)
+    }
+
     pub fn new() -> Arc<Self> {
         let (tx, _) = broadcast::channel(128);
+        let default_country = "VN";
+        let (catalog_version, services) = Self::build_services_map(default_country);
         let initial = SystemStatus {
             bypass_on: false,
             vpn_on: false,
@@ -36,19 +81,19 @@ impl ServiceStateStore {
             conflicts: Vec::new(),
             network: NetworkProfileSummary {
                 profile_id: "default".into(),
-                country_code: "VN".into(),
+                country_code: default_country.into(),
                 isp: "Your ISP".into(),
                 asn: None,
                 last_scan_at: None,
                 is_new_network: false,
             },
-            services: BTreeMap::new(),
+            services,
             custom_domains: Vec::new(),
             vpn_servers: Vec::new(),
             subscription: None,
             settings: AppSettings::default(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
-            catalog_version: "2026-11-28".to_string(),
+            catalog_version,
         };
         Arc::new(Self {
             status: RwLock::new(initial),
@@ -107,7 +152,18 @@ impl ServiceStateStore {
             }
             RpcRequest::SetSettings { settings } => {
                 let mut st = self.status.write().await;
+                let prev_override = st.settings.country_override.clone();
                 st.settings = settings;
+                if prev_override != st.settings.country_override {
+                    let effective = st
+                        .settings
+                        .country_override
+                        .as_deref()
+                        .unwrap_or(&st.network.country_code)
+                        .to_string();
+                    let (_, rebuilt) = Self::build_services_map(&effective);
+                    st.services = rebuilt;
+                }
                 let snap = st.clone();
                 drop(st);
                 let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
