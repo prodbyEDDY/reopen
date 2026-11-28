@@ -3,6 +3,7 @@
 //! sing-box config generator, catalog verification, and diagnostics redaction.
 
 pub mod catalog;
+pub mod diagnostics;
 pub mod dns;
 pub mod domain;
 pub mod integrity;

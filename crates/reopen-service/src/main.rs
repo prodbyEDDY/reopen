@@ -1,6 +1,7 @@
 pub mod acl;
 pub mod dpapi;
 pub mod pipe_server;
+pub mod supervisor;
 
 use reopen_ipc::PIPE_NAME;
 use std::path::Path;
@@ -73,6 +74,10 @@ mod win_svc {
         let owner_sid = load_owner_sid();
 
         rt.block_on(async move {
+            let watcher_store = std::sync::Arc::clone(&store);
+            tokio::spawn(async move {
+                supervisor::run_background_watchers(watcher_store).await;
+            });
             tokio::select! {
                 _ = pipe_server::run_named_pipe_server(PIPE_NAME, owner_sid.as_deref(), store) => {},
                 _ = stop_rx => {

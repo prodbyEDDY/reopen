@@ -9,6 +9,7 @@ export const SettingsScreen: React.FC = () => {
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [keepVpn, setKeepVpn] = useState(true);
   const [exportPath, setExportPath] = useState<string | null>(null);
+  const [showLicenses, setShowLicenses] = useState(false);
 
   const detectedCountryName = t(`countries.${status.network.country_code || 'VN'}`, {
     defaultValue: status.network.country_code || 'VN',
@@ -195,6 +196,51 @@ export const SettingsScreen: React.FC = () => {
             >
               {t('settings.exportButton')}
             </button>
+          </div>
+
+          <div style={{ ...rowStyle, flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+              <div style={copyStyle}>
+                <span style={titleStyle}>{t('settings.licenses')}</span>
+                <span style={descStyle}>GPL-3.0-only · THIRD_PARTY_NOTICES</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLicenses((v) => !v)}
+                style={{
+                  height: 30,
+                  padding: '0 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-secondary)',
+                  fontSize: 12,
+                  fontWeight: 500,
+                }}
+              >
+                {showLicenses ? t('services.hide') : t('services.details')}
+              </button>
+            </div>
+            {showLicenses && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-drawer)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11,
+                  lineHeight: 1.6,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <div>Reopen — GPL-3.0-only</div>
+                <div>zapret2 / winws2 — MIT License (© bol-van)</div>
+                <div>WinDivert 2.2 — LGPL-3.0 / GPL-2.0 (© Basil)</div>
+                <div>Cygwin runtime — LGPL-3.0-or-later + Linking Exception</div>
+                <div>sing-box 1.14.6 — GPL-3.0-or-later (independent core, non-affiliated)</div>
+                <div>Wintun 0.14.1 — WireGuard LLC Prebuilt Binaries License</div>
+                <div>Tauri 2 (MIT/Apache-2.0) · React (MIT) · Lucide (ISC) · Inter & JetBrains Mono (OFL-1.1)</div>
+              </div>
+            )}
           </div>
         </SettingsGroup>
 

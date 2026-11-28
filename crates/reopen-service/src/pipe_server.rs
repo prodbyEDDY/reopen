@@ -1,6 +1,7 @@
 use crate::dpapi;
 use chrono::Utc;
 use reopen_core::catalog::load_embedded_catalog;
+use reopen_core::diagnostics::export_diagnostics_zip;
 use reopen_core::domain::validate_custom_domain;
 use reopen_core::redact::redact_secrets;
 use reopen_core::vpn_parser::{
@@ -575,7 +576,13 @@ impl ServiceStateStore {
                 Ok(serde_json::to_value(snap).unwrap())
             }
             RpcRequest::ExportDiagnostics => {
-                let out_path = std::env::temp_dir().join("reopen-diagnostics.zip");
+                let ts = Utc::now().format("%Y%m%d-%H%M%S");
+                let out_path = std::env::temp_dir().join(format!("reopen-diagnostics-{ts}.zip"));
+                let st = self.status.read().await.clone();
+                let logs = self.logs.read().await.clone();
+                export_diagnostics_zip(&out_path, &st, &logs)
+                    .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
+                self.log_redacted("info", "Diagnostics archive exported").await;
                 Ok(serde_json::Value::String(
                     out_path.to_string_lossy().to_string(),
                 ))

@@ -45,3 +45,14 @@
 - Реализован `crates/reopen-core/src/singbox.rs`: генерация строго актуального `sing-box v1.14.6` JSON без устаревших полей (`geoip`/`geosite`/`inet4_address`/`independent_cache`/`download_detour`/`"detour":"direct"`/`clash_api`), режим A («Только заблокированное»), режим B («Весь трафик» + `ruDirect`), `urltest` («Авто»), `wireguard` в `endpoints[]`, эфемерный zero-TUN SOCKS5-пробник пинга и взаимное исключение доменов (`enforce_mutual_domain_exclusion`).
 - В `reopen-service` подключено шифрование VPN-секретов через Windows DPAPI (`ImportVpn`, `RefreshSubscription`, `SelectServer`, `ResetAll`) с гарантией отсутствия утечек в `SystemStatus` и логах.
 - Проверки: `cargo test --workspace` (все парсеры, фикстуры IPv6/Unicode/Happ/UA-ротации, JSON-ассерты `sing-box v1.14.6`, DPAPI-хранилище без утечек), `pnpm check`, `pnpm build:ui` — всё зелёное. Живой тест `winws2 + sing-box` с реальной VPN-ссылкой помечен «не проверено» (требуется тестовая ссылка и права администратора).
+
+## Этап 7 — Супервизор (Job Objects), игровой режим, автопроверка, диагностика ZIP и сброс (2026-11-28)
+- Реализован `crates/reopen-core/src/diagnostics.rs`: экспорт реального `reopen-diagnostics-<timestamp>.zip` (`manifest.json`, `status.json`, `service.log`) с глубокой маскировкой всех VPN-секретов, хостов, названий подписок и пользовательских доменов (покрыто негативным grep-тестом по всему распакованному архиву).
+- Реализован `crates/reopen-service/src/supervisor.rs`:
+  - Win32 Job Objects (`ChildJobObject` с `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) — автоматическое завершение дочерних `winws2.exe`/`sing-box.exe` при падении службы;
+  - read-only перечисление процессов Windows (`CreateToolhelp32Snapshot`) для игрового режима (античиты Vanguard, FACEIT AC, EAC, BattlEye) и обнаружения конфликтов (WARP, OpenVPN, GoodbyeDPI и др.);
+  - `RestartBackoff` (`1с, 5с, 30с`, максимум 3 перезапуска → статус ошибки);
+  - `AutoCheckTracker` (2 неудачи подряд → фоновый пересбор стратегии + тихое уведомление);
+  - `preflight_winws2_spawn` (SHA-256 проверка всех файлов `winws2/` + allowlist флагов) и `detect_missing_binaries` (экран 16 антивируса).
+- В `SettingsScreen.tsx` добавлен раскрывающийся блок «Лицензии открытого ПО» (`THIRD_PARTY_NOTICES`), а `ExportDiagnostics` в `reopen-service` подключён к генератору ZIP.
+- Проверки: `cargo test --workspace` (включая живой Win32 `ChildJobObject`, ToolHelp32 и grep-тест по ZIP), `pnpm i18n:check`, `pnpm lint:ui`, `pnpm test:ui`, `pnpm build:ui` — всё зелёное.
