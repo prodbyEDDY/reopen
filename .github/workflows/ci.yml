@@ -47,6 +47,15 @@ jobs:
       - name: Build Desktop UI
         run: pnpm build:ui
 
+      # The desktop crate's build script checks bundle resources: fetch runtime files and build
+      # the service first (also lets the engine tests run against the real winws2 files).
+      - name: Fetch pinned runtime binaries (SHA-256 verified)
+        shell: pwsh
+        run: ./resources/fetch.ps1
+
+      - name: Build ReopenService (release) for bundling
+        run: cargo build --release -p reopen-service
+
       - name: Run Rust workspace unit & security tests
         run: cargo test --workspace
 
