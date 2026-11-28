@@ -46,7 +46,7 @@ foreach ($prop in $filesObj.PSObject.Properties) {
 
 # Create static 1-line Lua preset file so reopen-service NEVER passes inline --lua-init strings
 $tlsRndPath = Join-Path $OutRoot "winws2\lua\reopen-tls-rnd.lua"
-[System.IO.File]::WriteAllText($tlsRndPath, "fake_default_tls = tls_mod(fake_default_tls,'rnd,rndsni')`n")
+[System.IO.File]::WriteAllText($tlsRndPath, "fake_rnd_tls = tls_mod(fake_default_tls,'rnd,rndsni')`n")
 Write-Host "  OK: winws2/lua/reopen-tls-rnd.lua (static preset)"
 
 if (-not $SkipSingBox) {
@@ -73,7 +73,16 @@ if (-not $SkipRuleSets) {
         $dest = Join-Path $OutRoot ($rs.rel_path -replace '/', '\')
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
         Invoke-WebRequest -Uri $rs.url -OutFile $dest -UseBasicParsing
-        Write-Host "  OK: $($rs.rel_path)"
+        # Upstream rule-set branches are rebuilt daily, so no SHA-256 can be pinned; at least make
+        # sure we got a binary sing-box rule-set (magic "SRS") and not an HTML/error page.
+        $magic = [byte[]]::new(3)
+        $fs = [System.IO.File]::OpenRead($dest)
+        try { [void]$fs.Read($magic, 0, 3) } finally { $fs.Dispose() }
+        if ([System.Text.Encoding]::ASCII.GetString($magic) -ne "SRS") {
+            throw "$($rs.rel_path) is not a binary sing-box rule-set (bad magic)"
+        }
+        $rsHash = (Get-FileHash -Algorithm SHA256 -Path $dest).Hash.ToLowerInvariant()
+        Write-Host "  OK: $($rs.rel_path) (SHA256: $rsHash)"
     }
 }
 

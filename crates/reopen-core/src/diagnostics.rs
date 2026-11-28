@@ -166,6 +166,8 @@ mod tests {
             settings: AppSettings::default(),
             app_version: "0.1.0".into(),
             catalog_version: "2026-11-28".into(),
+            bypass_error: None,
+            vpn_error: None,
         };
 
         let raw_logs = vec![

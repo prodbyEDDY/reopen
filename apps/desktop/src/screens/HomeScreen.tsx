@@ -11,119 +11,59 @@ import {
   X,
   Radar,
   Globe,
-  ShieldAlert,
-  WifiOff,
-  Wrench,
-  ShieldCheck,
+  TriangleAlert,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/store/useAppStore';
-import { StatusBadge } from '@/components/StatusBadge';
-import { AsciiCanvas } from '@/components/AsciiCanvas';
+import { StatusBadge, type BadgeVariant } from '@/components/StatusBadge';
+import { BypassArt, GlobeArt } from '@/components/ascii/Art';
 import { ServiceIcon } from '@/components/ServiceIcon';
+import { AntivirusState, OfflineState, WhitelistState } from '@/components/SystemStates';
+import { centeredBoxStyle, stateIconBoxStyle, stateTitleStyle, stateDescStyle, primaryBtnStyle, inlineActionStyle } from '@/components/StatePanel';
 import { formatRelativeTime } from '@/i18n';
+import {
+  BYPASS_ACTION_LABEL_KEY,
+  HERO_TITLE_KEY,
+  VPN_ACTION_LABEL_KEY,
+  getBypassErrorInfo,
+  getEffectiveCountry,
+  getHeroState,
+  getPinnedServices,
+  getTileStatus,
+  getVpnErrorInfo,
+  isBypassBinaryMissing,
+  isBypassRunning,
+  isVpnBinaryMissing,
+  summarizeServices,
+  type BypassErrorAction,
+  type VpnErrorAction,
+} from '@/lib/status';
 
 export const HomeScreen: React.FC = () => {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('ru') ? 'ru' : 'en';
-  const {
-    status,
-    catalog,
-    serviceConnected,
-    dismissedNewNetwork,
-    toggleBypass,
-    toggleVpn,
-    startScan,
-    setActiveTab,
-    dismissNewNetwork,
-    repairService,
-  } = useAppStore();
+  const status = useAppStore((s) => s.status);
+  const catalog = useAppStore((s) => s.catalog);
+  const dismissedNewNetwork = useAppStore((s) => s.dismissedNewNetwork);
+  const bypassBusy = useAppStore((s) => Boolean(s.busy.bypass));
+  const vpnBusy = useAppStore((s) => Boolean(s.busy.vpn));
+  const subscriptionBusy = useAppStore((s) => Boolean(s.busy.subscription));
+  const scanStarting = useAppStore((s) => Boolean(s.busy.scan));
+  const toggleBypass = useAppStore((s) => s.toggleBypass);
+  const toggleVpn = useAppStore((s) => s.toggleVpn);
+  const refreshSubscription = useAppStore((s) => s.refreshSubscription);
+  const startScan = useAppStore((s) => s.startScan);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const dismissNewNetwork = useAppStore((s) => s.dismissNewNetwork);
 
   // Special full-page system states (Section 8.3: screens 09, 12, 14, 15, 16)
-  if (!serviceConnected) {
-    return (
-      <div style={centeredBoxStyle}>
-        <div style={{ ...stateIconBoxStyle, background: 'var(--badge-err-bg)', color: 'var(--badge-err-text)' }}>
-          <Wrench size={24} strokeWidth={1.5} />
-        </div>
-        <h1 style={stateTitleStyle}>{t('states.serviceDownTitle')}</h1>
-        <p style={stateDescStyle}>{t('states.serviceDownDesc')}</p>
-        <button type="button" onClick={() => repairService()} style={primaryBtnStyle}>
-          <ShieldCheck size={15} strokeWidth={1.6} />
-          <span>{t('states.repairButton')}</span>
-        </button>
-      </div>
-    );
-  }
+  if (isBypassBinaryMissing(status)) return <AntivirusState />;
+  if (status.offline) return <OfflineState />;
+  if (status.whitelist_mode) return <WhitelistState />;
 
-  if (status.missing_binaries.length > 0) {
-    return (
-      <div style={centeredBoxStyle}>
-        <div style={{ ...stateIconBoxStyle, background: 'var(--badge-err-bg)', color: 'var(--badge-err-text)' }}>
-          <ShieldAlert size={24} strokeWidth={1.5} />
-        </div>
-        <h1 style={stateTitleStyle}>{t('states.avTitle')}</h1>
-        <p style={stateDescStyle}>{t('states.avDesc')}</p>
-        <div
-          style={{
-            width: 470,
-            maxWidth: '100%',
-            padding: 16,
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--bg-surface)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            marginBottom: 18,
-            textAlign: 'left',
-            fontSize: 12,
-          }}
-        >
-          <span>{t('states.avStep1')}</span>
-          <span>{t('states.avStep2')}</span>
-          <span>{t('states.avStep3')}</span>
-        </div>
-        <button type="button" onClick={() => startScan('fast', 'fast')} style={primaryBtnStyle}>
-          <span>{t('states.avCheckFiles')}</span>
-        </button>
-      </div>
-    );
-  }
-
-  if (status.offline) {
-    return (
-      <div style={centeredBoxStyle}>
-        <div style={{ ...stateIconBoxStyle, background: 'var(--bg-surface)', color: 'var(--text-secondary)' }}>
-          <WifiOff size={24} strokeWidth={1.5} />
-        </div>
-        <h1 style={stateTitleStyle}>{t('states.offlineTitle')}</h1>
-        <p style={stateDescStyle}>{t('states.offlineDesc')}</p>
-        <button type="button" onClick={() => startScan('fast', 'fast')} style={primaryBtnStyle}>
-          <RefreshCw size={14} strokeWidth={1.6} />
-          <span>{t('states.retry')}</span>
-        </button>
-      </div>
-    );
-  }
-
-  if (status.whitelist_mode) {
-    return (
-      <div style={centeredBoxStyle}>
-        <div style={{ ...stateIconBoxStyle, background: 'var(--badge-err-bg)', color: 'var(--badge-err-text)' }}>
-          <ShieldAlert size={24} strokeWidth={1.5} />
-        </div>
-        <h1 style={stateTitleStyle}>{t('states.whitelistTitle')}</h1>
-        <p style={stateDescStyle}>{t('states.whitelistDesc')}</p>
-        <button type="button" onClick={() => startScan('fast', 'fast')} style={secondaryBtnStyle}>
-          <RefreshCw size={14} strokeWidth={1.6} />
-          <span>{t('states.retry')}</span>
-        </button>
-      </div>
-    );
-  }
-
-  const effectiveCountry = status.settings.country_override || status.network.country_code || 'VN';
-  const countryName = t(`countries.${effectiveCountry}`, { defaultValue: effectiveCountry });
+  const country = getEffectiveCountry(status);
+  const countryName = country ? t(`countries.${country}`, { defaultValue: country }) : null;
+  const ispName = status.network.isp || t('home.unknownIsp');
 
   if (status.first_run) {
     return (
@@ -149,17 +89,26 @@ export const HomeScreen: React.FC = () => {
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 500 }}>
             <Globe size={15} strokeWidth={1.5} color="var(--text-secondary)" />
-            <span>{t('firstRun.detectedCountry', { country: countryName, isp: status.network.isp || t('home.unknownIsp') })}</span>
+            <span>
+              {countryName
+                ? t('firstRun.detectedCountry', { country: countryName, isp: ispName })
+                : t('firstRun.countryUnknown')}
+            </span>
           </span>
           <button
             type="button"
             onClick={() => setActiveTab('settings')}
             style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary)' }}
           >
-            {t('firstRun.otherCountry')}
+            {countryName ? t('firstRun.otherCountry') : t('firstRun.chooseCountry')}
           </button>
         </div>
-        <button type="button" onClick={() => startScan('fast', 'fast')} style={{ ...primaryBtnStyle, height: 44, padding: '0 32px' }}>
+        <button
+          type="button"
+          disabled={scanStarting}
+          onClick={() => startScan('fast', 'fast')}
+          style={{ ...primaryBtnStyle, height: 44, padding: '0 32px' }}
+        >
           <Radar size={15} strokeWidth={1.6} />
           <span>{t('firstRun.startButton')}</span>
         </button>
@@ -168,34 +117,67 @@ export const HomeScreen: React.FC = () => {
     );
   }
 
-  // Pinned 6 services for 3x2 grid sorted by country pinRank (Section 6.6)
-  const pinnedServices = catalog
-    .filter((s) => status.services[s.id]?.pinned)
-    .sort((a, b) => (a.regions[effectiveCountry]?.pinRank ?? 99) - (b.regions[effectiveCountry]?.pinRank ?? 99))
-    .slice(0, 6);
-  const displayServices =
-    pinnedServices.length > 0
-      ? pinnedServices
-      : catalog
-          .filter((s) => s.regions[effectiveCountry])
-          .sort((a, b) => (a.regions[effectiveCountry]?.pinRank ?? 99) - (b.regions[effectiveCountry]?.pinRank ?? 99))
-          .slice(0, 6);
+  // Pinned services come from the service (Section 6.6); nothing is guessed here.
+  const pinnedServices = getPinnedServices(status, catalog);
+  const summary = summarizeServices(status, pinnedServices);
+  const hero = getHeroState(status, summary);
+  const isGamePaused = hero === 'paused';
+  const bypassRunning = isBypassRunning(status);
+  const bypassErr = hero === 'error' && status.bypass_error ? getBypassErrorInfo(status.bypass_error) : null;
 
-  const openViaVpn = displayServices.filter((s) => {
-    const rt = status.services[s.id];
-    return status.vpn_on && (rt?.route === 'vpn' || rt?.state === 'need_vpn' || rt?.state === 'geo_block');
-  }).length;
-  const openDirectBypass = displayServices.filter((s) => {
-    const rt = status.services[s.id];
-    const vpnOnly = rt?.route === 'vpn' || rt?.state === 'need_vpn' || rt?.state === 'geo_block';
-    return status.bypass_on && !vpnOnly;
-  }).length;
-  const totalOpen = openDirectBypass + openViaVpn;
+  const vpnMissing = isVpnBinaryMissing(status);
+  const vpnErr =
+    status.vpn_on && status.vpn_error
+      ? getVpnErrorInfo(status.vpn_error, { hasSubscription: Boolean(status.subscription) })
+      : null;
+  const selectedServer = status.vpn_servers.find((s) => s.selected) ?? null;
 
-  const isGamePaused = Boolean(status.game_pause_active);
-  const selectedServer = status.vpn_servers.find((s) => s.selected) ?? status.vpn_servers[0] ?? null;
+  const heroMode = isGamePaused ? 'panel-paused' : bypassRunning ? 'panel-on' : 'panel-off';
 
-  const heroMode = isGamePaused ? 'panel-paused' : status.bypass_on ? 'panel-on' : 'panel-off';
+  let hint: string;
+  if (hero === 'paused') hint = t('home.hintGamePause', { game: status.game_pause_active });
+  else if (hero === 'off') hint = t('home.hintOff');
+  else if (hero === 'error' && bypassErr) hint = t(bypassErr.textKey);
+  else if (hero === 'checking') hint = t('home.hintChecking');
+  else if (hero === 'needsCheck') hint = t('home.hintNeedsCheck');
+  else if (hero === 'on') hint = t('home.hintNoPinned');
+  else if (summary.viaVpn > 0) hint = t('home.hintWithVpn', { open: summary.open, total: summary.total, vpn: summary.viaVpn });
+  else hint = t('home.hintDirect', { open: summary.open, total: summary.total });
+
+  const runBypassAction = (action: BypassErrorAction) => {
+    if (action === 'retry') void toggleBypass(true);
+    else if (action === 'rescan') void startScan('fast', 'fast');
+    else setActiveTab('settings');
+  };
+  const runVpnAction = (action: VpnErrorAction) => {
+    if (action === 'retry') void toggleVpn(true);
+    else if (action === 'refreshSub') void refreshSubscription();
+    else setActiveTab('vpn');
+  };
+
+  const heroTitleColor =
+    hero === 'paused'
+      ? 'var(--badge-vpn-text)'
+      : hero === 'error'
+        ? 'var(--badge-err-text)'
+        : hero === 'off'
+          ? 'var(--text-muted-off)'
+          : 'var(--text-primary)';
+
+  let vpnBadgeVariant: BadgeVariant = 'idle';
+  let vpnBadgeLabel = t('home.vpnNotSetBadge');
+  if (vpnMissing) {
+    vpnBadgeVariant = 'err';
+    vpnBadgeLabel = t('home.vpnUnavailableBadge');
+  } else if (vpnErr) {
+    vpnBadgeVariant = 'err';
+    vpnBadgeLabel = t('home.vpnErrorBadge');
+  } else if (status.vpn_on) {
+    vpnBadgeVariant = 'vpn';
+    vpnBadgeLabel = t('home.vpnOnBadge');
+  } else if (status.vpn_configured) {
+    vpnBadgeLabel = t('home.vpnOffBadge');
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
@@ -225,11 +207,14 @@ export const HomeScreen: React.FC = () => {
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 500 }}>
               <Wifi size={14} strokeWidth={1.5} />
-              <span>{t('home.newNetworkBanner', { country: countryName, isp: status.network.isp })}</span>
+              <span>
+                {countryName ? t('home.newNetworkBanner', { country: countryName }) : t('home.newNetworkBannerPlain')}
+              </span>
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
                 type="button"
+                disabled={scanStarting}
                 onClick={() => startScan('fast', 'fast')}
                 style={{
                   height: 28,
@@ -278,12 +263,7 @@ export const HomeScreen: React.FC = () => {
               overflow: 'hidden',
             }}
           >
-            <AsciiCanvas
-              mode={heroMode}
-              width={448}
-              height={268}
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
-            />
+            <BypassArt on={heroMode === 'panel-on'} paused={heroMode === 'panel-paused'} anchorX={0.17} anchorY={0.54} />
 
             <div
               style={{
@@ -321,31 +301,38 @@ export const HomeScreen: React.FC = () => {
                     borderRadius: 16,
                     background: isGamePaused
                       ? 'rgba(210, 153, 34, 0.16)'
-                      : status.bypass_on
-                        ? 'var(--power-on-glow)'
-                        : 'var(--power-off-glow)',
+                      : hero === 'error'
+                        ? 'var(--badge-err-bg)'
+                        : status.bypass_on
+                          ? 'var(--power-on-glow)'
+                          : 'var(--power-off-glow)',
                     filter: 'blur(26px)',
                     pointerEvents: 'none',
                   }}
                 />
                 <button
                   type="button"
+                  className={`press${heroMode === 'panel-on' ? ' breathe' : ''}`}
+                  disabled={bypassBusy}
                   onClick={() => toggleBypass(!status.bypass_on || isGamePaused)}
                   style={{
                     position: 'relative',
                     width: 124,
                     height: 124,
                     borderRadius: 'var(--radius-square-btn)',
-                    background: isGamePaused
-                      ? 'var(--bg-elevated)'
-                      : status.bypass_on
-                        ? 'var(--power-on-bg)'
-                        : 'var(--accent)',
+                    background:
+                      isGamePaused || hero === 'error'
+                        ? 'var(--bg-elevated)'
+                        : status.bypass_on
+                          ? 'var(--power-on-bg)'
+                          : 'var(--accent)',
                     color: isGamePaused
                       ? 'var(--badge-vpn-text)'
-                      : status.bypass_on
-                        ? '#FFFFFF'
-                        : 'var(--accent-fg)',
+                      : hero === 'error'
+                        ? 'var(--badge-err-text)'
+                        : status.bypass_on
+                          ? '#FFFFFF'
+                          : 'var(--accent-fg)',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
@@ -377,42 +364,30 @@ export const HomeScreen: React.FC = () => {
                     fontWeight: 600,
                     letterSpacing: '-0.7px',
                     lineHeight: 1.12,
-                    color: isGamePaused
-                      ? 'var(--badge-vpn-text)'
-                      : status.bypass_on
-                        ? 'var(--text-primary)'
-                        : 'var(--text-muted-off)',
+                    color: heroTitleColor,
                   }}
                 >
-                  {isGamePaused
-                    ? t('home.statusGamePause')
-                    : status.bypass_on
-                      ? t('home.statusWorking')
-                      : t('home.statusOff')}
+                  {t(HERO_TITLE_KEY[hero])}
                 </h1>
                 <p
+                  role={hero === 'error' ? 'alert' : undefined}
                   style={{
                     margin: 0,
                     fontSize: 12,
                     lineHeight: 1.45,
-                    color: status.vpn_on ? 'var(--text-secondary)' : 'var(--text-tertiary)',
+                    color: hero === 'error' ? 'var(--text-secondary)' : status.vpn_on ? 'var(--text-secondary)' : 'var(--text-tertiary)',
                   }}
                 >
-                  {isGamePaused
-                    ? t('home.hintGamePause', { game: status.game_pause_active })
-                    : !status.bypass_on
-                      ? t('home.hintOff')
-                      : openViaVpn > 0
-                        ? t('home.hintWithVpn', {
-                            open: totalOpen,
-                            total: displayServices.length,
-                            vpn: openViaVpn,
-                          })
-                        : t('home.hintDirect', {
-                            open: openDirectBypass,
-                            total: displayServices.length,
-                          })}
+                  {hint}
                 </p>
+                {bypassErr && (
+                  <div style={{ marginTop: 4 }}>
+                    <button type="button" onClick={() => runBypassAction(bypassErr.action)} style={inlineActionStyle}>
+                      <RefreshCw size={11} strokeWidth={1.6} />
+                      <span>{t(BYPASS_ACTION_LABEL_KEY[bypassErr.action])}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -422,6 +397,9 @@ export const HomeScreen: React.FC = () => {
           {/* Right Panel: Secondary VPN Companion */}
           <section
             style={{
+              position: 'relative',
+              overflow: 'hidden',
+              isolation: 'isolate',
               borderRadius: 'var(--radius-lg)',
               background: status.vpn_on ? 'var(--bg-elevated-alt)' : 'var(--bg-surface)',
               padding: 20,
@@ -430,27 +408,32 @@ export const HomeScreen: React.FC = () => {
               justifyContent: 'space-between',
             }}
           >
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                right: -36,
+                top: 28,
+                width: 190,
+                height: 150,
+                zIndex: -1,
+                opacity: status.vpn_on && !vpnErr ? 0.55 : 0.22,
+                transition: 'opacity 600ms var(--ease-out)',
+                pointerEvents: 'none',
+              }}
+            >
+              <GlobeArt active={status.vpn_on && !vpnErr} radius={0.46} fontSize={7} />
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 500 }}>
                 <Shield
                   size={15}
                   strokeWidth={1.5}
-                  color={status.vpn_on ? 'var(--badge-vpn-text)' : 'var(--text-tertiary)'}
+                  color={status.vpn_on && !vpnErr ? 'var(--badge-vpn-text)' : 'var(--text-tertiary)'}
                 />
                 <span>{t('home.vpnTitle')}</span>
               </span>
-              <StatusBadge
-                variant={status.vpn_on ? 'vpn' : 'idle'}
-                label={
-                  status.vpn_on
-                    ? t('home.vpnOnBadge')
-                    : status.vpn_configured
-                      ? t('home.vpnOffBadge')
-                      : t('home.vpnNotSetBadge')
-                }
-                iconType="none"
-                compact
-              />
+              <StatusBadge variant={vpnBadgeVariant} label={vpnBadgeLabel} iconType="none" compact />
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -459,12 +442,16 @@ export const HomeScreen: React.FC = () => {
                   fontSize: 18,
                   fontWeight: 600,
                   letterSpacing: '-0.35px',
-                  color: status.vpn_configured ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  color: status.vpn_configured && !vpnMissing ? 'var(--text-primary)' : 'var(--text-secondary)',
                 }}
               >
-                {status.vpn_configured && selectedServer
-                  ? selectedServer.name.split('·')[0].trim()
-                  : t('home.vpnNotConfigured')}
+                {vpnMissing
+                  ? t('home.vpnUnavailable')
+                  : !status.vpn_configured
+                    ? t('home.vpnNotConfigured')
+                    : selectedServer
+                      ? selectedServer.name.split('·')[0].trim()
+                      : t('vpn.autoFastest')}
               </div>
               <div
                 style={{
@@ -473,16 +460,35 @@ export const HomeScreen: React.FC = () => {
                   color: status.vpn_on ? 'var(--text-secondary)' : 'var(--text-tertiary)',
                 }}
               >
-                {!status.vpn_configured ? (
+                {vpnMissing ? (
+                  t('home.vpnUnavailableDesc')
+                ) : !status.vpn_configured ? (
                   t('home.vpnNotConfiguredDesc')
+                ) : vpnErr ? (
+                  <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+                    <span style={{ display: 'inline-flex', gap: 6, color: 'var(--badge-err-text)' }}>
+                      <TriangleAlert size={12} strokeWidth={1.7} style={{ flexShrink: 0, marginTop: 2 }} />
+                      <span>{t(vpnErr.textKey)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={(vpnErr.action === 'retry' && vpnBusy) || (vpnErr.action === 'refreshSub' && subscriptionBusy)}
+                      onClick={() => runVpnAction(vpnErr.action)}
+                      style={inlineActionStyle}
+                    >
+                      {t(VPN_ACTION_LABEL_KEY[vpnErr.action])}
+                    </button>
+                  </div>
                 ) : (
                   <>
-                    <div>
-                      {selectedServer?.name}
-                      {status.vpn_on && selectedServer?.ping_ms
-                        ? ` · ${t('badges.ms', { value: selectedServer.ping_ms })}`
-                        : ''}
-                    </div>
+                    {selectedServer && (
+                      <div>
+                        {selectedServer.name}
+                        {status.vpn_on && selectedServer.ping_ms
+                          ? ` · ${t('badges.ms', { value: selectedServer.ping_ms })}`
+                          : ''}
+                      </div>
+                    )}
                     <div>
                       {status.settings.vpn_scope === 'all'
                         ? t('home.vpnModeAll')
@@ -495,13 +501,18 @@ export const HomeScreen: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => (status.vpn_configured ? toggleVpn(!status.vpn_on) : setActiveTab('vpn'))}
+              disabled={vpnBusy}
+              onClick={() => {
+                if (status.vpn_on) void toggleVpn(false);
+                else if (vpnMissing || !status.vpn_configured) setActiveTab('vpn');
+                else void toggleVpn(true);
+              }}
               style={{
                 width: '100%',
                 height: 44,
                 borderRadius: 'var(--radius-md)',
-                background: status.vpn_on ? 'var(--badge-vpn-bg)' : 'var(--bg-elevated)',
-                color: status.vpn_on ? 'var(--badge-vpn-text)' : 'var(--text-primary)',
+                background: status.vpn_on && !vpnErr ? 'var(--badge-vpn-bg)' : 'var(--bg-elevated)',
+                color: status.vpn_on && !vpnErr ? 'var(--badge-vpn-text)' : 'var(--text-primary)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -510,17 +521,19 @@ export const HomeScreen: React.FC = () => {
                 fontWeight: 500,
               }}
             >
-              {!status.vpn_configured ? (
+              {!status.vpn_configured && !vpnMissing ? (
                 <Plus size={14} strokeWidth={1.6} />
               ) : (
                 <Shield size={14} strokeWidth={1.6} />
               )}
               <span>
-                {!status.vpn_configured
-                  ? t('home.vpnAddLink')
-                  : status.vpn_on
-                    ? t('home.vpnDisable')
-                    : t('home.vpnEnable')}
+                {vpnMissing && !status.vpn_on
+                  ? t('services.details')
+                  : !status.vpn_configured
+                    ? t('home.vpnAddLink')
+                    : status.vpn_on
+                      ? t('home.vpnDisable')
+                      : t('home.vpnEnable')}
               </span>
             </button>
           </section>
@@ -534,9 +547,9 @@ export const HomeScreen: React.FC = () => {
                 {t('home.servicesHeading')}
               </span>
               <span style={{ fontSize: 12, color: 'var(--text-count)' }}>
-                {status.bypass_on
-                  ? t('home.servicesCount', { open: totalOpen, total: displayServices.length })
-                  : displayServices.length}
+                {status.bypass_on || status.vpn_on
+                  ? t('home.servicesCount', { open: summary.open, total: summary.total })
+                  : summary.total}
               </span>
             </div>
             <button
@@ -548,90 +561,106 @@ export const HomeScreen: React.FC = () => {
             </button>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-              gap: 8,
-            }}
-          >
-            {displayServices.map((svc) => {
-              const rt = status.services[svc.id];
-              const isVpnOnly = rt?.route === 'vpn' || rt?.state === 'need_vpn' || rt?.state === 'geo_block';
-              let bg = 'var(--badge-idle-bg)';
-              let fg = 'var(--badge-idle-text)';
-              if (status.bypass_on || status.vpn_on) {
-                if (isVpnOnly) {
-                  bg = 'var(--badge-vpn-bg)';
-                  fg = 'var(--badge-vpn-text)';
-                } else if (status.bypass_on) {
+          {pinnedServices.length === 0 ? (
+            <div
+              style={{
+                height: 42,
+                padding: '0 14px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-surface)',
+                color: 'var(--text-tertiary)',
+                display: 'flex',
+                alignItems: 'center',
+                fontSize: 12,
+              }}
+            >
+              {t('home.noPinned')}
+            </div>
+          ) : (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gap: 8,
+              }}
+            >
+              {pinnedServices.map((svc) => {
+                const rt = status.services[svc.id];
+                const tile = getTileStatus(status, rt);
+                const vpnTile = tile === 'vpn_works' || tile === 'needs_vpn';
+                let bg = 'var(--badge-idle-bg)';
+                let fg = 'var(--badge-idle-text)';
+                if (tile === 'works') {
                   bg = 'var(--badge-ok-bg)';
                   fg = 'var(--badge-ok-text)';
+                } else if (vpnTile) {
+                  bg = 'var(--badge-vpn-bg)';
+                  fg = 'var(--badge-vpn-text)';
+                } else if (tile === 'failed') {
+                  bg = 'var(--badge-err-bg)';
+                  fg = 'var(--badge-err-text)';
                 }
-              }
 
-              return (
-                <button
-                  key={svc.id}
-                  type="button"
-                  onClick={() => {
-                    if (isVpnOnly) {
-                      if (status.vpn_configured && !status.vpn_on) toggleVpn(true);
-                      else setActiveTab('vpn');
-                    } else {
-                      setActiveTab('services');
-                    }
-                  }}
-                  style={{
-                    height: 42,
-                    padding: '0 14px',
-                    borderRadius: 'var(--radius-md)',
-                    background: bg,
-                    color: fg,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    textAlign: 'left',
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
-                    <ServiceIcon name={svc.icon} size={14} />
-                    <span
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 500,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {svc.name[lang]}
+                return (
+                  <button
+                    key={svc.id}
+                    type="button"
+                    className="lift"
+                    title={tile === 'failed' ? `${svc.name[lang]} — ${t('badges.failed')}` : undefined}
+                    onClick={() => {
+                      if (vpnTile) {
+                        if (status.vpn_configured && !status.vpn_on) void toggleVpn(true);
+                        else setActiveTab('vpn');
+                      } else {
+                        setActiveTab('services');
+                      }
+                    }}
+                    style={{
+                      height: 42,
+                      padding: '0 14px',
+                      borderRadius: 'var(--radius-md)',
+                      background: bg,
+                      color: fg,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                      <ServiceIcon name={svc.icon} size={14} />
+                      <span
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 500,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {svc.name[lang]}
+                      </span>
                     </span>
-                  </span>
 
-                  {(status.bypass_on || status.vpn_on) && !isVpnOnly && (
-                    <Check size={13} strokeWidth={1.75} aria-hidden="true" />
-                  )}
-
-                  {(status.bypass_on || status.vpn_on) && isVpnOnly && (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 500 }}>
-                      {status.vpn_on ? (
-                        <>
-                          <Shield size={11} strokeWidth={1.6} />
-                          <span>VPN</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>VPN</span>
-                          <ArrowUpRight size={11} strokeWidth={1.6} />
-                        </>
-                      )}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    {tile === 'works' && <Check size={13} strokeWidth={1.75} aria-hidden="true" />}
+                    {tile === 'failed' && <X size={13} strokeWidth={1.75} aria-label={t('badges.failed')} />}
+                    {tile === 'vpn_works' && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 500 }}>
+                        <Shield size={11} strokeWidth={1.6} />
+                        <span>VPN</span>
+                      </span>
+                    )}
+                    {tile === 'needs_vpn' && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 500 }}>
+                        <span>VPN</span>
+                        <ArrowUpRight size={11} strokeWidth={1.6} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       </div>
 
@@ -649,7 +678,7 @@ export const HomeScreen: React.FC = () => {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
           <span style={{ color: 'var(--text-secondary)' }}>
-            {status.network.isp || t('home.unknownIsp')} · {countryName}
+            {countryName ? `${ispName} · ${countryName}` : ispName}
           </span>
           <span style={{ color: 'var(--text-tertiary)' }}>·</span>
           <span style={{ color: 'var(--text-tertiary)' }}>
@@ -661,6 +690,7 @@ export const HomeScreen: React.FC = () => {
 
         <button
           type="button"
+          disabled={scanStarting}
           onClick={() => startScan('fast', 'fast')}
           style={{
             display: 'inline-flex',
@@ -679,66 +709,4 @@ export const HomeScreen: React.FC = () => {
       </footer>
     </div>
   );
-};
-
-const centeredBoxStyle: React.CSSProperties = {
-  flex: 1,
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: '0 48px 24px 48px',
-  textAlign: 'center',
-};
-
-const stateIconBoxStyle: React.CSSProperties = {
-  width: 56,
-  height: 56,
-  borderRadius: 12,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  marginBottom: 18,
-};
-
-const stateTitleStyle: React.CSSProperties = {
-  margin: '0 0 8px 0',
-  fontSize: 25,
-  fontWeight: 600,
-  letterSpacing: '-0.6px',
-  maxWidth: 480,
-};
-
-const stateDescStyle: React.CSSProperties = {
-  margin: '0 0 22px 0',
-  fontSize: 13,
-  lineHeight: 1.5,
-  color: 'var(--text-secondary)',
-  maxWidth: 460,
-};
-
-const primaryBtnStyle: React.CSSProperties = {
-  height: 40,
-  padding: '0 22px',
-  borderRadius: 'var(--radius-md)',
-  background: 'var(--accent)',
-  color: 'var(--accent-fg)',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 8,
-  fontSize: 13,
-  fontWeight: 600,
-};
-
-const secondaryBtnStyle: React.CSSProperties = {
-  height: 40,
-  padding: '0 20px',
-  borderRadius: 'var(--radius-md)',
-  background: 'var(--bg-elevated)',
-  color: 'var(--text-primary)',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 8,
-  fontSize: 13,
-  fontWeight: 500,
 };

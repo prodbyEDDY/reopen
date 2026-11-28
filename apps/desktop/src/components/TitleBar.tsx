@@ -1,8 +1,11 @@
 import React from 'react';
 import { Minus, Square, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { isDemoMode, isTauri } from '@/ipc';
+import { StatusBadge } from './StatusBadge';
 
 async function runWindowAction(action: 'minimize' | 'maximize' | 'close') {
+  if (!isTauri()) return; // plain browser preview
   try {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
     const win = getCurrentWindow();
@@ -16,6 +19,7 @@ async function runWindowAction(action: 'minimize' | 'maximize' | 'close') {
 
 export const TitleBar: React.FC = () => {
   const { t } = useTranslation();
+  const demo = isDemoMode();
 
   return (
     <header
@@ -25,11 +29,12 @@ export const TitleBar: React.FC = () => {
         width: '100%',
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'flex-end',
+        justifyContent: demo ? 'space-between' : 'flex-end',
         padding: '0 10px 0 20px',
         flexShrink: 0,
       }}
     >
+      {demo && <StatusBadge variant="vpn" label={t('app.demoBadge')} iconType="none" compact />}
       <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
         <button
           type="button"

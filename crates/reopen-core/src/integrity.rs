@@ -46,6 +46,9 @@ pub struct SingBoxManifest {
     pub version: String,
     pub archive_sha256: String,
     pub binary_rel_path: String,
+    /// SHA-256 of `sing-box.exe` extracted from the verified archive.
+    #[serde(default)]
+    pub binary_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -65,6 +68,19 @@ pub fn sha256_file(path: &Path) -> Result<String, IntegrityError> {
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     Ok(hex::encode(hasher.finalize()))
+}
+
+/// Verifies `sing-box/sing-box.exe` inside `base_dir` against the pinned hash.
+pub fn verify_singbox_binary(base_dir: &Path) -> Result<bool, IntegrityError> {
+    let manifest = load_embedded_manifest()?;
+    let full = base_dir.join(manifest.sing_box.binary_rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+    if !full.exists() {
+        return Ok(false);
+    }
+    match manifest.sing_box.binary_sha256 {
+        Some(expected) => Ok(sha256_file(&full)?.eq_ignore_ascii_case(&expected)),
+        None => Ok(false),
+    }
 }
 
 /// Verifies all pinned `winws2` files inside `base_dir` against embedded `checksums.json`.

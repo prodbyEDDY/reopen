@@ -1,0 +1,174 @@
+/* Motion system: subtle, fast, respectful of prefers-reduced-motion (Section 8.2). */
+
+:root {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 520ms;
+}
+
+/* Reveal on scroll / on mount. JS adds .is-visible (IntersectionObserver). */
+.reveal {
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity var(--dur-slow) var(--ease-out),
+    transform var(--dur-slow) var(--ease-out);
+  transition-delay: calc(var(--reveal-i, 0) * 60ms);
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* Screen enter */
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.screen-enter {
+  animation: screen-in 360ms var(--ease-out) both;
+}
+
+/* Interactive cards */
+.lift {
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    background-color var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+.lift:hover {
+  transform: translateY(-2px);
+  background-color: var(--bg-elevated);
+  box-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.9);
+}
+
+/* Press feedback for primary buttons */
+.press {
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out),
+    background-color var(--dur-base) var(--ease-out);
+}
+.press:hover {
+  filter: brightness(1.08);
+}
+.press:active {
+  transform: scale(0.97);
+}
+
+/* Soft breathing glow (power button when on) */
+@keyframes breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--power-on-glow), 0 0 40px -6px var(--power-on-glow);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(46, 160, 67, 0.06), 0 0 64px -2px var(--power-on-glow);
+  }
+}
+.breathe {
+  animation: breathe 3.2s var(--ease-in-out) infinite;
+}
+
+/* Shimmer for loading skeletons and scanning text */
+@keyframes shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+.shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--text-secondary) 0%,
+    var(--text-primary) 45%,
+    var(--text-secondary) 90%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.4s linear infinite;
+}
+
+/* Accordion: grid-rows trick animates to auto height */
+.accordion-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--dur-base) var(--ease-out);
+}
+.accordion-body > div {
+  overflow: hidden;
+}
+.accordion-body.open {
+  grid-template-rows: 1fr;
+}
+.chevron {
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.chevron.open {
+  transform: rotate(90deg);
+}
+
+/* Blinking terminal caret */
+@keyframes caret {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+.caret::after {
+  content: '▍';
+  margin-left: 2px;
+  color: var(--text-tertiary);
+  animation: caret 1.1s steps(1) infinite;
+}
+
+/* Status badge transition when state changes */
+.badge-swap {
+  animation: screen-in 260ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .reveal.is-visible,
+  .screen-enter,
+  .badge-swap {
+    opacity: 1;
+    transform: none;
+    animation: none;
+    transition: none;
+  }
+  .lift,
+  .press,
+  .accordion-body,
+  .chevron {
+    transition: none;
+  }
+  .lift:hover {
+    transform: none;
+  }
+  .breathe,
+  .shimmer-text,
+  .caret::after {
+    animation: none;
+  }
+  .shimmer-text {
+    color: var(--text-primary);
+    background: none;
+  }
+}

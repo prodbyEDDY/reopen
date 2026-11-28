@@ -112,12 +112,9 @@ fn build_ip_exclusion_filter(wintun_ifidx: Option<u32>, excluded_vpn_ips: &[IpAd
     if let Some(idx) = wintun_ifidx {
         clauses.push(format!("ifIdx != {idx}"));
     }
-    for ip in excluded_vpn_ips {
-        match ip {
-            IpAddr::V4(v4) => clauses.push(format!("(not ip or ip.DstAddr != {v4})")),
-            IpAddr::V6(v6) => clauses.push(format!("(not ipv6 or ipv6.DstAddr != {v6})")),
-        }
-    }
+    // VPN server IPs are NOT added here (each costs ~50 chars and big subscriptions would
+    // exceed the filter limit); profiles exclude them with `--ipset-exclude-ip` instead.
+    let _ = excluded_vpn_ips;
     if clauses.is_empty() {
         None
     } else {
@@ -229,6 +226,7 @@ pub fn compile_production_args(
         }
     }
 
+    let excluded_vpn_ips = &excluded_vpn_ips[..excluded_vpn_ips.len().min(64)];
     let excl_ip_csv: Option<String> = if excluded_vpn_ips.is_empty() {
         None
     } else {
@@ -479,8 +477,8 @@ pub fn validate_winws2_args(
     let new_re = NEW_RE.get_or_init(|| Regex::new(r"^[a-z0-9_-]{1,48}$").unwrap());
     let wf_filter_re = WF_FILTER_RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9.:=!() ]{4,1024}$").unwrap());
     let pos_re = POS_RE.get_or_init(|| Regex::new(r"^(?:-?[0-9]{1,5}|(?:abs|method|host|endhost|sld|midsld|endsld|extlen|sniext)(?:[+-][0-9]{1,4})?)(?:,(?:-?[0-9]{1,5}|(?:abs|method|host|endhost|sld|midsld|endsld|extlen|sniext)(?:[+-][0-9]{1,4})?)){0,9}$").unwrap());
-    let seqovl_re = SEQOVL_RE.get_or_init(|| Regex::new(r"^(?:[0-9]{1,5}|#fake_default_(?:tls|http)|(?:method|host|endhost|sld|midsld|endsld|sniext)(?:[+-][0-9]{1,4})?)$").unwrap());
-    let blob_val_re = BLOB_VAL_RE.get_or_init(|| Regex::new(r"^(?:fake_default_(?:tls|http|quic)|quic_google|0x(?:[0-9a-fA-F]{2}){1,64})$").unwrap());
+    let seqovl_re = SEQOVL_RE.get_or_init(|| Regex::new(r"^(?:[0-9]{1,5}|#fake_default_(?:tls|http)|#fake_rnd_tls|(?:method|host|endhost|sld|midsld|endsld|sniext)(?:[+-][0-9]{1,4})?)$").unwrap());
+    let blob_val_re = BLOB_VAL_RE.get_or_init(|| Regex::new(r"^(?:fake_default_(?:tls|http|quic)|fake_rnd_tls|quic_google|0x(?:[0-9a-fA-F]{2}){1,64})$").unwrap());
     let autottl_re = AUTOTTL_RE.get_or_init(|| Regex::new(r"^-[1-9],[1-9][0-9]?-[1-9][0-9]?$").unwrap());
     let ttl_re = TTL_RE.get_or_init(|| Regex::new(r"^([1-9]|[1-5][0-9]|6[0-4])$").unwrap());
     let signed_int_re = SIGNED_INT_RE.get_or_init(|| Regex::new(r"^-?[0-9]{1,9}$").unwrap());
@@ -741,7 +739,8 @@ mod tests {
         .unwrap();
 
         assert!(args.contains(&"--lua-desync=multisplit:pos=1,midsld".to_string()));
-        assert!(args.iter().any(|a| a.contains("ifIdx != 12") && a.contains("198.51.100.10")));
+        assert!(args.iter().any(|a| a.starts_with("--wf-raw-filter=") && a.contains("ifIdx != 12")));
+        assert!(args.iter().any(|a| a.starts_with("--ipset-exclude-ip=") && a.contains("198.51.100.10")));
     }
 
     #[test]

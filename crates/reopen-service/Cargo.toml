@@ -17,5 +17,10 @@ chrono = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
 url = { workspace = true }
+base64 = { workspace = true }
+hex = { workspace = true }
+# Probe TLS like Chrome: post-quantum X25519MLKEM768 key share (large ClientHello) — Section 5.3 #7.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
+webpki-roots = "1"
 windows-service = { workspace = true }
 windows-sys = { workspace = true }

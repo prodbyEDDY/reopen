@@ -11,12 +11,12 @@ pub enum DpapiError {
 }
 
 /// Encrypts VPN secrets (links, subscription URLs, passwords) using Windows DPAPI
-/// (`CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN`) per Section 3.6.
+/// (user scope of the service account, i.e. LocalSystem, `CRYPTPROTECT_UI_FORBIDDEN`) per Section 3.6.
 #[cfg(windows)]
 pub fn protect_bytes(plaintext: &[u8]) -> Result<Vec<u8>, DpapiError> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
-        CryptProtectData, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
 
     let input = CRYPT_INTEGER_BLOB {
@@ -35,7 +35,7 @@ pub fn protect_bytes(plaintext: &[u8]) -> Result<Vec<u8>, DpapiError> {
             std::ptr::null(),
             std::ptr::null_mut(),
             std::ptr::null(),
-            CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN,
+            CRYPTPROTECT_UI_FORBIDDEN,
             &mut output,
         )
     };

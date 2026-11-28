@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "pnpm --filter @reopen/desktop dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm --filter @reopen/desktop build",
+    "beforeBuildCommand": "pnpm --filter @reopen/desktop build && cargo build --release -p reopen-service",
     "frontendDist": "../dist"
   },
   "app": {
@@ -41,9 +41,20 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "reopen"
+        ]
+      }
+    }
+  },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -52,10 +63,25 @@
     "windows": {
       "nsis": {
         "displayLanguageSelector": true,
-        "languages": ["Russian", "English"],
+        "languages": [
+          "Russian",
+          "English"
+        ],
         "installMode": "perMachine",
         "installerHooks": "nsis/hooks.nsh"
+      },
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
       }
-    }
+    },
+    "resources": {
+      "../../../target/release/reopen-service.exe": "reopen-service.exe",
+      "../../../resources/bin/winws2/": "winws2/",
+      "../../../resources/bin/sing-box/": "sing-box/",
+      "../../../resources/bin/rules/": "rules/"
+    },
+    "publisher": "Reopen",
+    "shortDescription": "Reopen — open blocked services"
   }
 }

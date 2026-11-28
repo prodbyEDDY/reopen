@@ -1,117 +1,50 @@
 import { create } from 'zustand';
 import i18n, { resolveInitialLanguage } from '@/i18n';
 import type { NavTab } from '@/components/Sidebar';
+import { ipc, toIpcError, type IpcError, type IpcErrorCode } from '@/ipc';
+import { parseImportDeepLink } from '@/lib/deepLink';
+import { isBypassBinaryMissing, isVpnBinaryMissing } from '@/lib/status';
+import type {
+  AppSettings,
+  CatalogService,
+  ScanDepth,
+  ScanScope,
+  ServiceEventPayload,
+  ServiceRoute,
+  ServiceState,
+  SystemStatus,
+  VpnScope,
+} from '@/types';
 
-export type ServiceRoute = 'bypass' | 'vpn' | 'direct';
-export type DnsMode = 'auto' | 'always' | 'off';
-export type VpnScope = 'blocked' | 'all';
-export type ServiceState =
-  | 'ok'
-  | 'scanning'
-  | 'need_vpn'
-  | 'geo_block'
-  | 'failed'
-  | 'waiting'
-  | 'direct'
-  | 'disabled';
-
-export interface CatalogService {
-  id: string;
-  name: { ru: string; en: string };
-  icon: string;
-  category:
-    | 'social'
-    | 'messengers'
-    | 'video'
-    | 'music'
-    | 'games'
-    | 'ai'
-    | 'work'
-    | 'dev'
-    | 'news'
-    | 'other';
-  regions: Partial<
-    Record<
-      string,
-      {
-        block: string;
-        since: string;
-        source: string;
-        pinRank?: number;
-      }
-    >
-  >;
-  infraGroup: string;
-  domains: string[];
-  testEndpoints: string[];
-  protocols: string[];
-  throttleKbps?: number;
-}
-
-export interface ServiceRuntimeStatus {
-  id: string;
-  state: ServiceState;
-  route: ServiceRoute;
-  enabled: boolean;
-  pinned: boolean;
-  strategy_id?: string | null;
-  last_checked?: string | null;
-}
-
-export interface CustomDomainEntry {
-  domain: string;
-  route: ServiceRoute;
-  enabled: boolean;
-  state: ServiceState;
-  strategy_id?: string | null;
-}
-
-export interface VpnServerSummary {
-  id: string;
-  name: string;
-  country_code: string;
-  host: string;
-  protocol: string;
-  ping_ms?: number | null;
-  selected: boolean;
-}
-
-export interface SubscriptionInfo {
-  id: string;
-  title: string;
-  remaining_bytes?: number | null;
-  total_bytes?: number | null;
-  expire_at?: string | null;
-  expired: boolean;
-}
-
-export interface ConflictProcess {
-  display_name: string;
-  process_name: string;
-  reason_code: string;
-}
-
-export interface AppSettings {
-  autostart: boolean;
-  auto_check: boolean;
-  game_mode: boolean;
-  dns_mode: DnsMode;
-  telemetry_opt_in: boolean;
-  language: 'auto' | 'ru' | 'en';
-  country_override: string | null;
-  update_mode: 'auto' | 'notify';
-  vpn_scope: VpnScope;
-  vpn_ru_direct: boolean;
-  vpn_auto_fastest: boolean;
-}
+export type {
+  AppSettings,
+  CatalogService,
+  ConflictProcess,
+  CustomDomainEntry,
+  DnsMode,
+  ServiceEventPayload,
+  ServiceRoute,
+  ServiceRuntimeStatus,
+  ServiceState,
+  SubscriptionInfo,
+  SystemStatus,
+  VpnScope,
+  VpnServerSummary,
+} from '@/types';
 
 export interface ScanProgressState {
+  /** A scan is running in the service (mirrors status.scanning + progress events). */
   active: boolean;
+  /** startScan request sent, waiting for the service to accept it. */
+  starting: boolean;
+  /** cancelScan sent, waiting for the service to stop. */
+  cancelling: boolean;
   completed: boolean;
   percent: number;
   done: number;
   total: number;
-  etaSeconds: number;
+  /** null until the service reports an estimate. */
+  etaSeconds: number | null;
   currentServiceId: string | null;
   foundWorkingCount: number;
   durationSeconds: number;
@@ -119,107 +52,100 @@ export interface ScanProgressState {
   vpnOnlyIds: string[];
 }
 
-export interface SystemStatus {
-  bypass_on: boolean;
-  vpn_on: boolean;
-  vpn_configured: boolean;
-  scanning: boolean;
-  first_run: boolean;
-  offline: boolean;
-  whitelist_mode: boolean;
-  game_pause_active: string | null;
-  missing_binaries: string[];
-  conflicts: ConflictProcess[];
-  network: {
-    profile_id: string;
-    country_code: string;
-    isp: string;
-    asn?: number | null;
-    last_scan_at?: string | null;
-    is_new_network: boolean;
-  };
-  services: Record<string, ServiceRuntimeStatus>;
-  custom_domains: CustomDomainEntry[];
-  vpn_servers: VpnServerSummary[];
-  subscription: SubscriptionInfo | null;
-  settings: AppSettings;
-  app_version: string;
-  catalog_version: string;
+export type ToastTone = 'ok' | 'info' | 'warn' | 'err';
+
+export type ToastAction =
+  | { kind: 'scanService'; serviceId: string }
+  | { kind: 'scanFast' }
+  | { kind: 'openTab'; tab: NavTab };
+
+export interface Toast {
+  id: number;
+  tone: ToastTone;
+  textKey: string;
+  params?: Record<string, string | number>;
+  /** Resolved to the localized service name (`{{service}}`) when rendered. */
+  serviceId?: string;
+  action?: { labelKey: string; run: ToastAction };
+  /** Stays until dismissed. */
+  sticky?: boolean;
 }
 
-async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return await invoke<T>(cmd, args);
-  } catch {
-    return null;
-  }
+export type ExportResult = { path: string } | { error: IpcErrorCode };
+
+/** Why the elevated repair did not bring the service back (shown on the Service-down screen). */
+export type RepairError = 'repair_cancelled' | 'repair_failed' | 'service_binary_missing';
+
+/** A scan the user asked for (kept to retry it from the conflicts screen). */
+export interface ScanRequest {
+  scope: ScanScope;
+  depth: ScanDepth;
+  serviceId?: string;
 }
 
 export interface AppStore {
   activeTab: NavTab;
-  serviceConnected: boolean;
+  /** null = not known yet (connecting), false = service unreachable. */
+  serviceConnected: boolean | null;
+  /** A real SystemStatus has been received at least once. */
+  hydrated: boolean;
+  /** The service answered but its status could not be read. */
+  hydrateFailed: boolean;
   status: SystemStatus;
   catalog: CatalogService[];
   scan: ScanProgressState;
-  vpnImportError: string | null;
+  /** startScan was rejected with conflict_detected; the conflicts screen offers to retry it. */
+  scanConflict: ScanRequest | null;
+  vpnImportError: IpcErrorCode | null;
+  /** Link from `reopen://import?url=…` waiting for the user's confirmation. */
+  deepLinkImport: string | null;
   clipboardSuggestion: string | null;
   updateAvailable: string | null;
   dismissedNewNetwork: boolean;
-  lastError: string | null;
+  /** Error code for the "add site" input. */
+  lastError: IpcErrorCode | null;
+  busy: Record<string, boolean>;
+  repairError: RepairError | null;
+  toasts: Toast[];
 
   setActiveTab: (tab: NavTab) => void;
   setCatalog: (services: CatalogService[]) => void;
   hydrateFromService: () => Promise<void>;
-  toggleBypass: (on: boolean) => Promise<void>;
-  toggleVpn: (on: boolean) => Promise<void>;
-  startScan: (scope: 'fast' | 'full' | 'single', depth: 'fast' | 'deep', serviceId?: string, ignoreConflicts?: boolean) => Promise<void>;
+  handleConnection: (connected: boolean) => void;
+  toggleBypass: (on: boolean) => Promise<boolean>;
+  toggleVpn: (on: boolean) => Promise<boolean>;
+  startScan: (scope: ScanScope, depth: ScanDepth, serviceId?: string, ignoreConflicts?: boolean) => Promise<boolean>;
   cancelScan: () => Promise<void>;
-  setServiceRoute: (serviceId: string, route: ServiceRoute) => Promise<void>;
-  setServiceEnabled: (serviceId: string, enabled: boolean) => Promise<void>;
-  setServicePinned: (serviceId: string, pinned: boolean) => Promise<void>;
-  addCustomDomain: (domain: string) => Promise<void>;
-  removeCustomDomain: (domain: string) => Promise<void>;
-  importVpn: (linkOrUrl: string) => Promise<void>;
-  refreshSubscription: () => Promise<void>;
-  selectServer: (id: string) => Promise<void>;
-  setVpnScope: (scope: VpnScope, ruDirect: boolean) => Promise<void>;
-  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
-  exportDiagnostics: () => Promise<string | null>;
-  resetAll: (keepVpn: boolean) => Promise<void>;
+  dismissScanConflict: () => void;
+  setServiceRoute: (serviceId: string, route: ServiceRoute) => Promise<boolean>;
+  setServiceEnabled: (serviceId: string, enabled: boolean) => Promise<boolean>;
+  setServicePinned: (serviceId: string, pinned: boolean) => Promise<boolean>;
+  addCustomDomain: (domain: string) => Promise<boolean>;
+  removeCustomDomain: (domain: string) => Promise<boolean>;
+  clearDomainError: () => void;
+  importVpn: (linkOrUrl: string) => Promise<boolean>;
+  clearVpnImportError: () => void;
+  refreshSubscription: () => Promise<boolean>;
+  selectServer: (id: string) => Promise<boolean>;
+  setVpnScope: (scope: VpnScope, ruDirect: boolean) => Promise<boolean>;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<boolean>;
+  exportDiagnostics: () => Promise<ExportResult>;
+  revealExportedFile: (path: string) => Promise<void>;
+  resetAll: (keepVpn: boolean) => Promise<boolean>;
   dismissNewNetwork: () => void;
   setClipboardSuggestion: (val: string | null) => void;
+  handleDeepLink: (raw: string) => void;
+  cancelDeepLink: () => void;
   repairService: () => Promise<void>;
+  recheckFiles: () => Promise<void>;
   handleServiceEvent: (evt: ServiceEventPayload) => void;
+  pushToast: (toast: Omit<Toast, 'id'>) => void;
+  dismissToast: (id: number) => void;
+  runToastAction: (id: number) => void;
 }
 
-export type ServiceEventPayload =
-  | { event: 'statusChanged'; data: SystemStatus }
-  | {
-      event: 'scanProgress';
-      data: {
-        percent: number;
-        done: number;
-        total: number;
-        eta_seconds: number;
-        current_service_id: string | null;
-        found_working_count: number;
-        service_states: Record<string, ServiceState>;
-      };
-    }
-  | {
-      event: 'scanCompleted';
-      data: {
-        working_count: number;
-        total_count: number;
-        vpn_only_ids: string[];
-        duration_seconds: number;
-      };
-    }
-  | { event: 'logLine'; data: { level: string; timestamp: string; message: string } }
-  | { event: 'notification'; data: { code: string; service_id?: string | null } };
-
-const DEFAULT_STATUS: SystemStatus = {
+/** Neutral placeholder; never rendered as data (screens wait for `hydrated`). */
+export const EMPTY_STATUS: SystemStatus = {
   bypass_on: false,
   vpn_on: false,
   vpn_configured: false,
@@ -231,11 +157,11 @@ const DEFAULT_STATUS: SystemStatus = {
   missing_binaries: [],
   conflicts: [],
   network: {
-    profile_id: 'default',
-    country_code: 'VN',
-    isp: 'VNPT',
-    asn: 45899,
-    last_scan_at: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
+    profile_id: '',
+    country_code: '',
+    isp: '',
+    asn: null,
+    last_scan_at: null,
     is_new_network: false,
   },
   services: {},
@@ -243,9 +169,9 @@ const DEFAULT_STATUS: SystemStatus = {
   vpn_servers: [],
   subscription: null,
   settings: {
-    autostart: true,
-    auto_check: true,
-    game_mode: true,
+    autostart: false,
+    auto_check: false,
+    game_mode: false,
     dns_mode: 'auto',
     telemetry_opt_in: false,
     language: 'auto',
@@ -255,369 +181,584 @@ const DEFAULT_STATUS: SystemStatus = {
     vpn_ru_direct: true,
     vpn_auto_fastest: true,
   },
-  app_version: '0.1.0',
-  catalog_version: '2026-11-28',
+  app_version: '',
+  catalog_version: '',
+  bypass_error: null,
+  vpn_error: null,
 };
 
-export const useAppStore = create<AppStore>((set, get) => ({
-  activeTab: 'home',
-  serviceConnected: true,
-  status: DEFAULT_STATUS,
-  catalog: [],
-  scan: {
-    active: false,
-    completed: false,
-    percent: 0,
-    done: 0,
-    total: 0,
-    etaSeconds: 60,
-    currentServiceId: null,
-    foundWorkingCount: 0,
-    durationSeconds: 0,
-    serviceStates: {},
-    vpnOnlyIds: [],
-  },
-  vpnImportError: null,
-  clipboardSuggestion: null,
-  updateAvailable: null,
-  dismissedNewNetwork: false,
-  lastError: null,
+export const INITIAL_SCAN: ScanProgressState = {
+  active: false,
+  starting: false,
+  cancelling: false,
+  completed: false,
+  percent: 0,
+  done: 0,
+  total: 0,
+  etaSeconds: null,
+  currentServiceId: null,
+  foundWorkingCount: 0,
+  durationSeconds: 0,
+  serviceStates: {},
+  vpnOnlyIds: [],
+};
 
-  setActiveTab: (tab) => set({ activeTab: tab }),
+/** After a command fails with SERVICE_UNAVAILABLE, re-check once (not a polling loop). */
+const RECONNECT_CHECK_MS = 2_000;
+/** After a successful repair the service needs a moment to open its pipe: bounded re-checks. */
+const REPAIR_RECHECK_ATTEMPTS = 10;
+const REPAIR_RECHECK_MS = 1_000;
+const MAX_TOASTS = 4;
 
-  setCatalog: (services) => {
-    const current = get().status;
-    const country = current.settings.country_override || current.network.country_code || 'VN';
-    const nextMap: Record<string, ServiceRuntimeStatus> = { ...current.services };
-    for (const svc of services) {
-      if (!nextMap[svc.id]) {
-        const reg = svc.regions[country];
-        const isVpnOnly = reg ? reg.block === 'ip_block' || reg.block === 'geo_block' : false;
-        const pinned = reg?.pinRank !== undefined && reg.pinRank <= 6;
-        nextMap[svc.id] = {
-          id: svc.id,
-          state: isVpnOnly ? (reg?.block === 'geo_block' ? 'geo_block' : 'need_vpn') : 'waiting',
-          route: isVpnOnly ? 'vpn' : 'bypass',
-          enabled: pinned && !isVpnOnly,
-          pinned,
-          strategy_id: null,
-          last_checked: null,
-        };
+// Incremented for every statusChanged event. A command response is applied only if no event
+// arrived while it was in flight — otherwise the event stream already carries newer state.
+let statusEventSeq = 0;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let toastSeq = 0;
+let settingsQueue: Promise<unknown> = Promise.resolve();
+
+function mirrorScan(scan: ScanProgressState, scanning: boolean): ScanProgressState {
+  if (scanning) {
+    if (scan.active) return scan;
+    if (scan.starting) return { ...scan, active: true };
+    // Started elsewhere (auto-check, tray, another window): drop stale numbers.
+    return { ...INITIAL_SCAN, active: true };
+  }
+  // The service stopped scanning. Without scanCompleted this was an abort (offline, whitelist,
+  // cancel): leave the scanning state instead of waiting forever.
+  if (scan.active || scan.cancelling) return { ...scan, active: false, cancelling: false };
+  return scan;
+}
+
+export const useAppStore = create<AppStore>((set, get) => {
+  const applyStatus = (st: SystemStatus) => {
+    const lang = resolveInitialLanguage(st.settings.language);
+    if (i18n.language !== lang) void i18n.changeLanguage(lang);
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    set((s) => ({
+      status: st,
+      hydrated: true,
+      hydrateFailed: false,
+      serviceConnected: true,
+      repairError: null,
+      scan: mirrorScan(s.scan, st.scanning),
+    }));
+  };
+
+  const markDisconnected = (scheduleCheck: boolean) => {
+    set({ serviceConnected: false });
+    if (scheduleCheck && !reconnectTimer) {
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void get().hydrateFromService();
+      }, RECONNECT_CHECK_MS);
+    }
+  };
+
+  const callStatus = async (
+    cmd: string,
+    args?: Record<string, unknown>,
+    opts: { checkAgain?: boolean } = {},
+  ): Promise<SystemStatus> => {
+    const seq = statusEventSeq;
+    try {
+      const st = await ipc<SystemStatus>(cmd, args);
+      if (statusEventSeq === seq) applyStatus(st);
+      else if (get().serviceConnected !== true) set({ serviceConnected: true });
+      return st;
+    } catch (raw) {
+      const err = toIpcError(raw);
+      if (err.code === 'service_unavailable') markDisconnected(opts.checkAgain !== false);
+      throw err;
+    }
+  };
+
+  const pushToast = (toast: Omit<Toast, 'id'>) => {
+    set((s) => {
+      const rest = s.toasts.filter((x) => !(x.textKey === toast.textKey && x.serviceId === toast.serviceId));
+      const next = [...rest, { ...toast, id: ++toastSeq }];
+      return { toasts: next.slice(-MAX_TOASTS) };
+    });
+  };
+
+  /** Shows a short error toast; a missing service is shown as a full screen instead. */
+  const reportError = (err: IpcError) => {
+    if (err.code === 'service_unavailable') return;
+    pushToast({ tone: 'err', textKey: `errors.${err.code}` });
+  };
+
+  const runBusy = async <T>(key: string, fallback: T, fn: () => Promise<T>): Promise<T> => {
+    if (get().busy[key]) return fallback;
+    set((s) => ({ busy: { ...s.busy, [key]: true } }));
+    try {
+      return await fn();
+    } finally {
+      set((s) => {
+        const busy = { ...s.busy };
+        delete busy[key];
+        return { busy };
+      });
+    }
+  };
+
+  /** Plain mutating command: apply the returned status or show the error. Never fakes success. */
+  const mutate = (busyKey: string, cmd: string, args?: Record<string, unknown>) =>
+    runBusy(busyKey, false, async () => {
+      try {
+        await callStatus(cmd, args);
+        return true;
+      } catch (raw) {
+        reportError(toIpcError(raw));
+        return false;
       }
-    }
-    set({
-      catalog: services,
-      status: { ...current, services: nextMap },
     });
-  },
 
-  hydrateFromService: async () => {
-    const res = await tauriInvoke<SystemStatus>('ipc_get_status');
-    if (res) {
-      const lang = resolveInitialLanguage(res.settings.language);
-      if (i18n.language !== lang) await i18n.changeLanguage(lang);
-      set({ status: res, serviceConnected: true, lastError: null });
-    }
-  },
+  return {
+    activeTab: 'home',
+    serviceConnected: null,
+    hydrated: false,
+    hydrateFailed: false,
+    status: EMPTY_STATUS,
+    catalog: [],
+    scan: INITIAL_SCAN,
+    scanConflict: null,
+    vpnImportError: null,
+    deepLinkImport: null,
+    clipboardSuggestion: null,
+    updateAvailable: null,
+    dismissedNewNetwork: false,
+    lastError: null,
+    busy: {},
+    repairError: null,
+    toasts: [],
 
-  toggleBypass: async (on) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_set_bypass', { on });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      set({ status: { ...cur, bypass_on: on, game_pause_active: on ? null : cur.game_pause_active } });
-    }
-  },
+    setActiveTab: (tab) => set({ activeTab: tab }),
 
-  toggleVpn: async (on) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_set_vpn', { on });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      if (!cur.vpn_configured && on) {
-        set({ activeTab: 'vpn' });
-        return;
+    // The bundled catalog only provides names, icons and categories for display.
+    setCatalog: (services) => set({ catalog: services }),
+
+    hydrateFromService: async () => {
+      try {
+        await callStatus('ipc_get_status', undefined, { checkAgain: false });
+      } catch (raw) {
+        if (toIpcError(raw).code !== 'service_unavailable') set({ hydrateFailed: true, serviceConnected: true });
       }
-      set({ status: { ...cur, vpn_on: on } });
-    }
-  },
+    },
 
-  startScan: async (scope, depth, serviceId, ignoreConflicts = false) => {
-    set({
-      activeTab: 'scan',
-      scan: {
-        ...get().scan,
-        active: true,
-        completed: false,
-        percent: 5,
-        done: 0,
-        etaSeconds: depth === 'deep' ? 180 : 60,
-      },
-    });
-    const res = await tauriInvoke<SystemStatus>('ipc_start_scan', {
-      scope,
-      depth,
-      serviceId: serviceId ?? null,
-      ignoreConflicts,
-    });
-    if (res) set({ status: res });
-  },
-
-  cancelScan: async () => {
-    await tauriInvoke('ipc_cancel_scan');
-    set({
-      scan: { ...get().scan, active: false },
-      status: { ...get().status, scanning: false },
-    });
-  },
-
-  setServiceRoute: async (serviceId, route) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_set_service_route', { serviceId, route });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      const existing = cur.services[serviceId];
-      if (!existing) return;
-      set({
-        status: {
-          ...cur,
-          services: {
-            ...cur.services,
-            [serviceId]: { ...existing, route },
-          },
-        },
-      });
-    }
-  },
-
-  setServiceEnabled: async (serviceId, enabled) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_set_service_enabled', { serviceId, enabled });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      const existing = cur.services[serviceId];
-      if (!existing) return;
-      set({
-        status: {
-          ...cur,
-          services: {
-            ...cur.services,
-            [serviceId]: { ...existing, enabled, state: enabled ? 'ok' : 'disabled' },
-          },
-        },
-      });
-    }
-  },
-
-  setServicePinned: async (serviceId, pinned) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_set_service_pinned', { serviceId, pinned });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      const existing = cur.services[serviceId];
-      if (!existing) return;
-      set({
-        status: {
-          ...cur,
-          services: {
-            ...cur.services,
-            [serviceId]: { ...existing, pinned },
-          },
-        },
-      });
-    }
-  },
-
-  addCustomDomain: async (domain) => {
-    const trimmed = domain.trim().toLowerCase();
-    if (!trimmed) return;
-    const res = await tauriInvoke<SystemStatus>('ipc_add_custom_domain', { domain: trimmed });
-    if (res) {
-      set({ status: res, lastError: null });
-    } else {
-      const cur = get().status;
-      if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(trimmed)) {
-        set({ lastError: 'INVALID_DOMAIN' });
-        return;
+    handleConnection: (connected) => {
+      if (connected) {
+        void get().hydrateFromService();
+      } else {
+        set({ serviceConnected: false });
       }
-      set({
-        lastError: null,
-        status: {
-          ...cur,
-          custom_domains: [
-            ...cur.custom_domains.filter((d) => d.domain !== trimmed),
-            { domain: trimmed, route: 'bypass', enabled: true, state: 'waiting' },
-          ],
-        },
-      });
-    }
-  },
+    },
 
-  removeCustomDomain: async (domain) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_remove_custom_domain', { domain });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      set({
-        status: {
-          ...cur,
-          custom_domains: cur.custom_domains.filter((d) => d.domain !== domain),
-        },
-      });
-    }
-  },
-
-  importVpn: async (linkOrUrl) => {
-    const val = linkOrUrl.trim();
-    if (!val) return;
-    if (val.toLowerCase().startsWith('happ://')) {
-      set({ vpnImportError: 'VPN_HAPP_ENCRYPTED' });
-      return;
-    }
-    const res = await tauriInvoke<SystemStatus>('ipc_import_vpn', { linkOrUrl: val });
-    if (res) {
-      set({ status: res, vpnImportError: null, clipboardSuggestion: null });
-    } else {
-      set({ vpnImportError: 'VPN_PARSE_ERROR' });
-    }
-  },
-
-  refreshSubscription: async () => {
-    const subId = get().status.subscription?.id ?? 'default';
-    const res = await tauriInvoke<SystemStatus>('ipc_refresh_subscription', { id: subId });
-    if (res) set({ status: res });
-  },
-
-  selectServer: async (id) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_select_server', { id });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      set({
-        status: {
-          ...cur,
-          vpn_servers: cur.vpn_servers.map((s) => ({ ...s, selected: s.id === id })),
-        },
-      });
-    }
-  },
-
-  setVpnScope: async (scope, ruDirect) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_set_vpn_scope', { scope, ruDirect });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      set({
-        status: {
-          ...cur,
-          settings: { ...cur.settings, vpn_scope: scope, vpn_ru_direct: ruDirect },
-        },
-      });
-    }
-  },
-
-  updateSettings: async (patch) => {
-    const cur = get().status;
-    const nextSettings = { ...cur.settings, ...patch };
-    if (patch.language) {
-      const lang = resolveInitialLanguage(patch.language);
-      await i18n.changeLanguage(lang);
-    }
-    const res = await tauriInvoke<SystemStatus>('ipc_set_settings', { settings: nextSettings });
-    const updatedStatus = res ?? { ...cur, settings: nextSettings };
-    set({ status: updatedStatus });
-    // Re-sync default pins & routes when country override changes (Section 6.5)
-    if (patch.country_override !== undefined) {
-      const country = nextSettings.country_override || updatedStatus.network.country_code || 'VN';
-      const nextServices: Record<string, ServiceRuntimeStatus> = { ...updatedStatus.services };
-      for (const svc of get().catalog) {
-        const reg = svc.regions[country];
-        if (reg) {
-          const isVpnOnly = reg.block === 'ip_block' || reg.block === 'geo_block';
-          const pinned = reg.pinRank !== undefined && reg.pinRank <= 6;
-          const prev = nextServices[svc.id];
-          nextServices[svc.id] = {
-            id: svc.id,
-            state: isVpnOnly ? (reg.block === 'geo_block' ? 'geo_block' : 'need_vpn') : (prev?.state ?? 'waiting'),
-            route: isVpnOnly ? 'vpn' : 'bypass',
-            enabled: pinned && !isVpnOnly,
-            pinned,
-            strategy_id: prev?.strategy_id ?? null,
-            last_checked: prev?.last_checked ?? null,
-          };
+    toggleBypass: (on) =>
+      runBusy('bypass', false, async () => {
+        try {
+          await callStatus('ipc_set_bypass', { on });
+          return true;
+        } catch (raw) {
+          const err = toIpcError(raw);
+          reportError(err);
+          if (err.code === 'binary_integrity_failed') void get().hydrateFromService();
+          return false;
         }
+      }),
+
+    toggleVpn: async (on) => {
+      // Not configured, or the VPN core is missing: the VPN screen explains what to do.
+      if (on && (!get().status.vpn_configured || isVpnBinaryMissing(get().status))) {
+        set({ activeTab: 'vpn' });
+        return false;
       }
-      set({ status: { ...updatedStatus, services: nextServices } });
-    }
-  },
-
-  exportDiagnostics: async () => {
-    return await tauriInvoke<string>('ipc_export_diagnostics');
-  },
-
-  resetAll: async (keepVpn) => {
-    const res = await tauriInvoke<SystemStatus>('ipc_reset_all', { keepVpn });
-    if (res) {
-      set({ status: res });
-    } else {
-      const cur = get().status;
-      set({
-        status: {
-          ...DEFAULT_STATUS,
-          vpn_configured: keepVpn ? cur.vpn_configured : false,
-          vpn_servers: keepVpn ? cur.vpn_servers : [],
-          subscription: keepVpn ? cur.subscription : null,
-        },
+      return runBusy('vpn', false, async () => {
+        try {
+          await callStatus('ipc_set_vpn', { on });
+          return true;
+        } catch (raw) {
+          const err = toIpcError(raw);
+          if (on && err.code === 'vpn_parse_error') {
+            set({ activeTab: 'vpn' });
+            pushToast({ tone: 'warn', textKey: 'vpn.needLinkFirst' });
+          } else {
+            reportError(err);
+          }
+          return false;
+        }
       });
-    }
-  },
+    },
 
-  dismissNewNetwork: () => set({ dismissedNewNetwork: true }),
-  setClipboardSuggestion: (val) => set({ clipboardSuggestion: val }),
-
-  repairService: async () => {
-    await tauriInvoke('repair_service_elevated');
-    await get().hydrateFromService();
-  },
-
-  handleServiceEvent: (evt) => {
-    if (evt.event === 'statusChanged') {
-      set({ status: evt.data, serviceConnected: true });
-    } else if (evt.event === 'scanProgress') {
+    startScan: async (scope, depth, serviceId, ignoreConflicts = false) => {
+      if (get().busy.scan) return false;
+      if (get().status.scanning) {
+        // One scan at a time; just show the running one.
+        set({ activeTab: 'scan' });
+        return false;
+      }
+      const prevScan = get().scan;
       set((s) => ({
-        scan: {
-          ...s.scan,
-          active: evt.data.percent < 100,
-          percent: evt.data.percent,
-          done: evt.data.done,
-          total: evt.data.total,
-          etaSeconds: evt.data.eta_seconds,
-          currentServiceId: evt.data.current_service_id,
-          foundWorkingCount: evt.data.found_working_count,
-          serviceStates: evt.data.service_states,
-        },
+        activeTab: 'scan',
+        busy: { ...s.busy, scan: true },
+        scan: { ...INITIAL_SCAN, starting: true },
       }));
-    } else if (evt.event === 'scanCompleted') {
-      set((s) => ({
-        scan: {
-          ...s.scan,
-          active: false,
-          completed: true,
-          percent: 100,
-          foundWorkingCount: evt.data.working_count,
-          total: evt.data.total_count,
-          vpnOnlyIds: evt.data.vpn_only_ids,
-          durationSeconds: evt.data.duration_seconds,
-        },
-      }));
-    }
-  },
-}));
+      try {
+        await callStatus('ipc_start_scan', {
+          scope,
+          depth,
+          serviceId: serviceId ?? null,
+          ignoreConflicts,
+        });
+        set((s) => ({ scanConflict: null, scan: { ...s.scan, starting: false } }));
+        return true;
+      } catch (raw) {
+        const err = toIpcError(raw);
+        set((s) => ({ scan: { ...prevScan, starting: false, active: s.status.scanning } }));
+        if (err.code === 'conflict_detected') {
+          // The list of conflicting programs comes from status.conflicts.
+          set({ scanConflict: { scope, depth, serviceId } });
+          void get().hydrateFromService();
+        } else {
+          reportError(err);
+          if (err.code === 'binary_integrity_failed') void get().hydrateFromService();
+        }
+        return false;
+      } finally {
+        set((s) => {
+          const busy = { ...s.busy };
+          delete busy.scan;
+          return { busy };
+        });
+      }
+    },
+
+    cancelScan: async () => {
+      const { scan, status } = get();
+      if (!scan.active && !status.scanning) return;
+      set((s) => ({ scan: { ...s.scan, cancelling: true } }));
+      try {
+        await callStatus('ipc_cancel_scan');
+      } catch (raw) {
+        set((s) => ({ scan: { ...s.scan, cancelling: false } }));
+        reportError(toIpcError(raw));
+      }
+    },
+
+    dismissScanConflict: () => set({ scanConflict: null }),
+
+    setServiceRoute: (serviceId, route) =>
+      mutate(`service:${serviceId}`, 'ipc_set_service_route', { serviceId, route }),
+
+    setServiceEnabled: (serviceId, enabled) =>
+      mutate(`service:${serviceId}`, 'ipc_set_service_enabled', { serviceId, enabled }),
+
+    setServicePinned: (serviceId, pinned) =>
+      mutate(`pin:${serviceId}`, 'ipc_set_service_pinned', { serviceId, pinned }),
+
+    addCustomDomain: async (domain) => {
+      const value = domain.trim();
+      if (!value) return false;
+      set({ lastError: null });
+      return runBusy('domain', false, async () => {
+        try {
+          await callStatus('ipc_add_custom_domain', { domain: value });
+          return true;
+        } catch (raw) {
+          const err = toIpcError(raw);
+          if (err.code === 'invalid_domain' || err.code === 'invalid_argument') set({ lastError: err.code });
+          else reportError(err);
+          return false;
+        }
+      });
+    },
+
+    removeCustomDomain: (domain) =>
+      mutate(`service:domain:${domain}`, 'ipc_remove_custom_domain', { domain }),
+
+    clearDomainError: () => set({ lastError: null }),
+
+    importVpn: async (linkOrUrl) => {
+      const value = linkOrUrl.trim();
+      if (!value) return false;
+      set({ vpnImportError: null });
+      return runBusy('import', false, async () => {
+        try {
+          await callStatus('ipc_import_vpn', { linkOrUrl: value });
+          set({ clipboardSuggestion: null, deepLinkImport: null });
+          return true;
+        } catch (raw) {
+          const err = toIpcError(raw);
+          if (err.code !== 'service_unavailable') set({ vpnImportError: err.code });
+          return false;
+        }
+      });
+    },
+
+    clearVpnImportError: () => set({ vpnImportError: null }),
+
+    refreshSubscription: async () => {
+      const sub = get().status.subscription;
+      if (!sub) return false;
+      return runBusy('subscription', false, async () => {
+        try {
+          await callStatus('ipc_refresh_subscription', { id: sub.id });
+          return true;
+        } catch (raw) {
+          const err = toIpcError(raw);
+          if (err.code === 'vpn_parse_error') pushToast({ tone: 'err', textKey: 'vpn.errRefresh' });
+          else reportError(err);
+          return false;
+        }
+      });
+    },
+
+    selectServer: (id) => mutate('server', 'ipc_select_server', { id }),
+
+    setVpnScope: (scope, ruDirect) => mutate('vpnScope', 'ipc_set_vpn_scope', { scope, ruDirect }),
+
+    // Settings are sent as a whole object; queue updates so quick consecutive changes are
+    // each built on top of the service's answer to the previous one.
+    updateSettings: (patch) => {
+      const run = async () => {
+        const next: AppSettings = { ...get().status.settings, ...patch };
+        try {
+          await callStatus('ipc_set_settings', { settings: next });
+          return true;
+        } catch (raw) {
+          reportError(toIpcError(raw));
+          return false;
+        }
+      };
+      const p = settingsQueue.then(run, run);
+      settingsQueue = p;
+      return p;
+    },
+
+    exportDiagnostics: () =>
+      runBusy<ExportResult>('export', { error: 'internal' }, async () => {
+        try {
+          const path = await ipc<string>('ipc_export_diagnostics');
+          return { path };
+        } catch (raw) {
+          const err = toIpcError(raw);
+          if (err.code === 'service_unavailable') markDisconnected(true);
+          return { error: err.code };
+        }
+      }),
+
+    revealExportedFile: async (path) => {
+      try {
+        await ipc('reveal_exported_file', { path });
+      } catch (raw) {
+        reportError(toIpcError(raw));
+      }
+    },
+
+    resetAll: async (keepVpn) => {
+      const ok = await mutate('reset', 'ipc_reset_all', { keepVpn });
+      if (ok) {
+        set({
+          scan: INITIAL_SCAN,
+          scanConflict: null,
+          dismissedNewNetwork: false,
+          vpnImportError: null,
+          deepLinkImport: null,
+        });
+      }
+      return ok;
+    },
+
+    dismissNewNetwork: () => set({ dismissedNewNetwork: true }),
+    setClipboardSuggestion: (val) => set({ clipboardSuggestion: val }),
+
+    handleDeepLink: (raw) => {
+      const url = parseImportDeepLink(raw);
+      if (!url) {
+        pushToast({ tone: 'err', textKey: 'vpn.deepLinkInvalid' });
+        return;
+      }
+      // Never import silently: the VPN screen asks for confirmation first.
+      set({ deepLinkImport: url, activeTab: 'vpn', vpnImportError: null });
+    },
+
+    cancelDeepLink: () => set({ deepLinkImport: null }),
+
+    // Runs `reopen-service.exe --repair` through the UAC prompt (src-tauri), then reads the real
+    // status again. Success is only what the service itself reports afterwards.
+    repairService: () =>
+      runBusy<void>('repair', undefined, async () => {
+        set({ repairError: null });
+        try {
+          await ipc('repair_service_elevated');
+        } catch (raw) {
+          const { code } = toIpcError(raw);
+          set({
+            repairError:
+              code === 'repair_cancelled' || code === 'service_binary_missing' ? code : 'repair_failed',
+          });
+          // The service may still be reachable (e.g. it came back on its own).
+          await get().hydrateFromService();
+          return;
+        }
+        for (let attempt = 0; attempt < REPAIR_RECHECK_ATTEMPTS; attempt += 1) {
+          await get().hydrateFromService();
+          if (get().serviceConnected === true) return;
+          await new Promise((resolve) => setTimeout(resolve, REPAIR_RECHECK_MS));
+        }
+        if (get().serviceConnected !== true) set({ repairError: 'repair_failed' });
+      }),
+
+    recheckFiles: async () => {
+      await get().hydrateFromService();
+      const { serviceConnected, status } = get();
+      if (serviceConnected && isBypassBinaryMissing(status)) {
+        pushToast({ tone: 'warn', textKey: 'states.avStillMissing' });
+      }
+    },
+
+    handleServiceEvent: (evt) => {
+      switch (evt.event) {
+        case 'statusChanged':
+          statusEventSeq += 1;
+          applyStatus(evt.data);
+          break;
+        case 'scanProgress':
+          set((s) => ({
+            scan: {
+              ...s.scan,
+              active: true,
+              starting: false,
+              completed: false,
+              percent: evt.data.percent,
+              done: evt.data.done,
+              total: evt.data.total,
+              etaSeconds: evt.data.eta_seconds,
+              currentServiceId: evt.data.current_service_id,
+              foundWorkingCount: evt.data.found_working_count,
+              serviceStates: evt.data.service_states,
+            },
+          }));
+          break;
+        case 'scanCompleted':
+          set((s) => ({
+            scan: {
+              ...s.scan,
+              active: false,
+              starting: false,
+              cancelling: false,
+              completed: true,
+              percent: 100,
+              done: evt.data.total_count,
+              total: evt.data.total_count,
+              etaSeconds: 0,
+              currentServiceId: null,
+              foundWorkingCount: evt.data.working_count,
+              vpnOnlyIds: evt.data.vpn_only_ids,
+              durationSeconds: evt.data.duration_seconds,
+            },
+          }));
+          break;
+        case 'notification': {
+          const serviceId = evt.data.service_id ?? undefined;
+          switch (evt.data.code) {
+            case 'game_mode_paused':
+              pushToast(
+                serviceId
+                  ? { tone: 'warn', textKey: 'notify.gameModePaused', params: { game: serviceId } }
+                  : { tone: 'warn', textKey: 'notify.gameModePausedGeneric' },
+              );
+              break;
+            case 'auto_repick':
+              if (serviceId) pushToast({ tone: 'info', textKey: 'notify.autoRepick', serviceId });
+              break;
+            case 'service_recovered':
+              if (serviceId) pushToast({ tone: 'ok', textKey: 'notify.serviceRecovered', serviceId });
+              break;
+            case 'service_broken':
+              if (serviceId)
+                pushToast({
+                  tone: 'err',
+                  textKey: 'notify.serviceBroken',
+                  serviceId,
+                  sticky: true,
+                  action: { labelKey: 'notify.checkAction', run: { kind: 'scanService', serviceId } },
+                });
+              break;
+            case 'new_network':
+              // A new network brings the Home banner back; the toast covers the other tabs.
+              set({ dismissedNewNetwork: false });
+              if (get().activeTab === 'home' && get().status.network.is_new_network) break;
+              pushToast({
+                tone: 'info',
+                textKey: 'notify.newNetwork',
+                action: { labelKey: 'home.checkAction', run: { kind: 'scanFast' } },
+              });
+              break;
+            case 'scan_offline':
+            case 'scan_whitelist':
+              // The service aborted the scan before it started (no scanCompleted follows):
+              // leave the scanning state and re-read the status that now says offline/whitelist.
+              set((s) => ({ scan: { ...s.scan, active: false, starting: false, cancelling: false, completed: false } }));
+              pushToast(
+                evt.data.code === 'scan_offline'
+                  ? { tone: 'warn', textKey: 'notify.scanOffline' }
+                  : { tone: 'err', textKey: 'notify.scanWhitelist' },
+              );
+              void get().hydrateFromService();
+              break;
+            default:
+              break;
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    },
+
+    pushToast,
+
+    dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
+
+    runToastAction: (id) => {
+      const toast = get().toasts.find((x) => x.id === id);
+      get().dismissToast(id);
+      const run = toast?.action?.run;
+      if (!run) return;
+      if (run.kind === 'scanService') void get().startScan('single', 'deep', run.serviceId);
+      else if (run.kind === 'scanFast') void get().startScan('fast', 'fast');
+      else set({ activeTab: run.tab });
+    },
+  };
+});
+
+/** Test helper: back to the initial, not-yet-connected state. */
+export function resetAppStore(): void {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  statusEventSeq = 0;
+  settingsQueue = Promise.resolve();
+  useAppStore.setState({
+    activeTab: 'home',
+    serviceConnected: null,
+    hydrated: false,
+    hydrateFailed: false,
+    status: EMPTY_STATUS,
+    scan: INITIAL_SCAN,
+    scanConflict: null,
+    vpnImportError: null,
+    deepLinkImport: null,
+    clipboardSuggestion: null,
+    updateAvailable: null,
+    dismissedNewNetwork: false,
+    lastError: null,
+    busy: {},
+    repairError: null,
+    toasts: [],
+  });
+}

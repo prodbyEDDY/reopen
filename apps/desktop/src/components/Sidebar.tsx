@@ -1,9 +1,9 @@
 import React from 'react';
-import { ArrowUpRight, Power, Radar, Globe, Shield, Settings, Download } from 'lucide-react';
+import { ArrowUpRight, Power, Radar, Globe, Shield, Settings, Download, LifeBuoy } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { StatusBadge, BadgeVariant } from './StatusBadge';
 
-export type NavTab = 'home' | 'scan' | 'services' | 'vpn' | 'settings';
+export type NavTab = 'home' | 'scan' | 'services' | 'vpn' | 'settings' | 'help';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -122,8 +122,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
       </div>
 
-      {/* Bottom status + optional update card */}
+      {/* Bottom: help, optional update card, status */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <button
+          type="button"
+          aria-current={activeTab === 'help' ? 'page' : undefined}
+          onClick={() => onSelect('help')}
+          title="F1"
+          style={{
+            width: '100%',
+            height: 34,
+            padding: '0 10px',
+            borderRadius: 'var(--radius-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            background: activeTab === 'help' ? 'var(--bg-elevated)' : 'transparent',
+            color: activeTab === 'help' ? 'var(--text-primary)' : 'var(--text-secondary)',
+            fontSize: 13,
+            fontWeight: activeTab === 'help' ? 500 : 400,
+            textAlign: 'left',
+            transition: 'background-color 160ms ease, color 160ms ease',
+          }}
+        >
+          <LifeBuoy size={15} strokeWidth={1.5} />
+          <span>{t('nav.help')}</span>
+        </button>
         {updateVersion && (
           <button
             type="button"

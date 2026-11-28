@@ -10,15 +10,15 @@ use std::time::Duration;
 use thiserror::Error;
 
 /// Known anti-cheat processes that conflict with WinDivert (Section 5.8).
+/// Only processes that run while a protected game runs (not tray apps that start at login, not
+/// kernel drivers — those never show up in a process list).
 const ANTICHEAT_PROCESSES: &[(&str, &str)] = &[
     ("vgc.exe", "Vanguard"),
-    ("vgtray.exe", "Vanguard"),
     ("faceitservice.exe", "FACEIT AC"),
-    ("faceitclient.exe", "FACEIT AC"),
     ("easyanticheat.exe", "Easy Anti-Cheat"),
     ("easyanticheat_eos.exe", "Easy Anti-Cheat"),
     ("beservice.exe", "BattlEye"),
-    ("bedaisy.sys", "BattlEye"),
+    ("beservice_x64.exe", "BattlEye"),
 ];
 
 pub const RESTART_BACKOFF_SECS: &[u64] = &[1, 5, 30];
@@ -51,6 +51,12 @@ pub fn detect_anticheat_process(running_processes: &[String]) -> Option<String> 
 /// Enumerates running Windows process executable names via ToolHelp32 (read-only, no admin required).
 #[cfg(windows)]
 pub fn list_running_process_names() -> Vec<String> {
+    list_running_processes().into_iter().map(|(_, n)| n).collect()
+}
+
+/// Enumerates running processes as (pid, exe name).
+#[cfg(windows)]
+pub fn list_running_processes() -> Vec<(u32, String)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -75,7 +81,7 @@ pub fn list_running_process_names() -> Vec<String> {
                 .unwrap_or(entry.szExeFile.len());
             if let Ok(name) = String::from_utf16(&entry.szExeFile[..len]) {
                 if !name.is_empty() {
-                    names.push(name);
+                    names.push((entry.th32ProcessID, name));
                 }
             }
             if unsafe { Process32NextW(snap, &mut entry) } == 0 {
@@ -92,6 +98,11 @@ pub fn list_running_process_names() -> Vec<String> {
 
 #[cfg(not(windows))]
 pub fn list_running_process_names() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+pub fn list_running_processes() -> Vec<(u32, String)> {
     Vec::new()
 }
 
@@ -234,40 +245,95 @@ pub fn detect_missing_binaries(install_dir: &Path) -> Vec<String> {
     verify_winws2_bundle(install_dir).unwrap_or_default()
 }
 
-/// Background watcher for Game Mode anti-cheat pause (Section 5.8) and conflict detection (Section 5.2).
-/// Purely read-only process polling every 5 seconds; never modifies network or drivers when inactive.
+/// Background loop of the service (Sections 5.2, 5.7, 5.8):
+/// child health + restart backoff, game mode, conflict detection, network changes, auto-check.
 pub async fn run_background_watchers(store: Arc<ServiceStateStore>) {
-    let mut interval = tokio::time::interval(Duration::from_secs(5));
+    let engine = Arc::clone(&store.engine);
+    let mut tick: u64 = 0;
+    let mut up_labels: Vec<String> = Vec::new();
+    let mut up_labels_at: Option<std::time::Instant> = None;
+    let mut interval = tokio::time::interval(Duration::from_secs(3));
+    // After sleep don't fire hundreds of missed ticks back to back.
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_wall = std::time::SystemTime::now();
     loop {
         interval.tick().await;
-        let running = list_running_process_names();
-        let (game_mode_enabled, bypass_on, prev_game, prev_conflicts_len) = {
+        tick += 1;
+        // Wake from sleep / hibernate: the wall clock jumped while the loop was frozen.
+        let now_wall = std::time::SystemTime::now();
+        let gap = now_wall.duration_since(last_wall).unwrap_or_default();
+        last_wall = now_wall;
+        if gap > Duration::from_secs(30) {
+            store.log_redacted("info", "Resumed from sleep: re-checking network").await;
+            engine.reset_auto_check_timer();
+            if engine.refresh_network(&store, true).await {
+                engine.on_network_changed(&store).await;
+            }
+            engine.reconcile(&store).await;
+            let e = Arc::clone(&engine);
+            let s = Arc::clone(&store);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                e.auto_check_tick(&s).await;
+            });
+        }
+        engine.health_tick(&store).await;
+
+        // Processes: anti-cheat (game mode) and conflicting VPN/bypass tools.
+        let own = engine.child_pids().await;
+        let running: Vec<String> = tokio::task::spawn_blocking(list_running_processes)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(pid, _)| !own.contains(pid))
+            .map(|(_, n)| n)
+            .collect();
+        let (game_mode_enabled, prev_game, prev_conflicts) = {
             let st = store.status.read().await;
             (
                 st.settings.game_mode,
-                st.bypass_on,
                 st.game_pause_active.clone(),
-                st.conflicts.len(),
+                st.conflicts
+                    .iter()
+                    .map(|c| c.process_name.clone())
+                    .collect::<Vec<_>>(),
             )
         };
-
-        let detected_ac = if game_mode_enabled {
+        let mut detected_ac = if game_mode_enabled {
             detect_anticheat_process(&running)
         } else {
             None
         };
-        let detected_conflicts = detect_conflict_processes(&running, bypass_on);
-
+        // The user turned bypass on anyway while this anti-cheat runs: respect it until it exits.
+        match (&detected_ac, engine.game_override()) {
+            (None, Some(_)) => engine.set_game_override(None),
+            (Some(ac), Some(ov)) if *ac == ov => detected_ac = None,
+            _ => {}
+        }
+        let mut detected_conflicts = detect_conflict_processes(&running, false);
+        if detected_conflicts
+            .iter()
+            .any(|c| c.reason_code == "ACTIVE_VPN_TUNNEL")
+        {
+            if up_labels_at.map(|t: std::time::Instant| t.elapsed() > Duration::from_secs(15)).unwrap_or(true) {
+                up_labels = tokio::task::spawn_blocking(crate::netcfg::up_adapter_labels)
+                    .await
+                    .unwrap_or_default();
+                up_labels_at = Some(std::time::Instant::now());
+            }
+            detected_conflicts.retain(|c| {
+                c.reason_code != "ACTIVE_VPN_TUNNEL"
+                    || crate::netcfg::vpn_process_has_active_tunnel(&c.process_name, &up_labels)
+            });
+        }
+        let names: Vec<String> = detected_conflicts.iter().map(|c| c.process_name.clone()).collect();
         let game_changed = detected_ac != prev_game;
-        let conflicts_changed = detected_conflicts.len() != prev_conflicts_len;
-
-        if game_changed || conflicts_changed {
-            let snap = {
+        if game_changed || names != prev_conflicts {
+            {
                 let mut st = store.status.write().await;
                 st.game_pause_active = detected_ac.clone();
                 st.conflicts = detected_conflicts;
-                st.clone()
-            };
+            }
             if game_changed {
                 if let Some(ref ac) = detected_ac {
                     store
@@ -283,7 +349,32 @@ pub async fn run_background_watchers(store: Arc<ServiceStateStore>) {
                         .await;
                 }
             }
-            let _ = store.events.send(ServiceEvent::StatusChanged(snap));
+            store.broadcast_status().await;
+            if game_changed {
+                engine.reconcile(&store).await;
+            }
+        }
+
+        // Network change every ~60 s: new profile -> its strategies, DNS re-applied to the new adapter.
+        if tick % 20 == 0 {
+            let scanning = store.status.read().await.scanning;
+            if !scanning && engine.refresh_network(&store, false).await {
+                engine.on_network_changed(&store).await;
+            }
+        }
+
+        // Signed catalog update: shortly after start, then once a day (~28800 ticks × 3 s).
+        if tick == 40 || tick % 28_800 == 0 {
+            let e = Arc::clone(&engine);
+            let s = Arc::clone(&store);
+            tokio::spawn(async move { e.update_catalog(&s).await });
+        }
+
+        // Light auto-check (self rate-limited to every 10 minutes).
+        if tick % 10 == 0 {
+            let e = Arc::clone(&engine);
+            let s = Arc::clone(&store);
+            tokio::spawn(async move { e.auto_check_tick(&s).await });
         }
     }
 }
@@ -298,6 +389,8 @@ mod tests {
             detect_anticheat_process(&["explorer.exe".into(), "VGC.EXE".into()]),
             Some("Vanguard".into())
         );
+        // Tray apps that start at login are not "a game is running".
+        assert_eq!(detect_anticheat_process(&["vgtray.exe".into(), "FACEITClient.exe".into()]), None);
         assert_eq!(
             detect_anticheat_process(&["EasyAntiCheat_EOS.exe".into()]),
             Some("Easy Anti-Cheat".into())

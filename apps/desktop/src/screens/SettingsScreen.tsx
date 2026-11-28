@@ -1,21 +1,27 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAppStore, DnsMode } from '@/store/useAppStore';
+import { useAppStore, DnsMode, type ExportResult } from '@/store/useAppStore';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
 
 export const SettingsScreen: React.FC = () => {
   const { t } = useTranslation();
-  const { status, updateSettings, exportDiagnostics, resetAll } = useAppStore();
+  const status = useAppStore((st) => st.status);
+  const busy = useAppStore((st) => st.busy);
+  const updateSettings = useAppStore((st) => st.updateSettings);
+  const exportDiagnostics = useAppStore((st) => st.exportDiagnostics);
+  const revealExportedFile = useAppStore((st) => st.revealExportedFile);
+  const resetAll = useAppStore((st) => st.resetAll);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [keepVpn, setKeepVpn] = useState(true);
-  const [exportPath, setExportPath] = useState<string | null>(null);
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null);
   const [showLicenses, setShowLicenses] = useState(false);
 
-  const detectedCountryName = t(`countries.${status.network.country_code || 'VN'}`, {
-    defaultValue: status.network.country_code || 'VN',
-  });
+  // Detected network country only; empty until the service has detected it.
+  const detected = status.network.country_code.trim().toUpperCase();
+  const detectedCountryName = detected ? t(`countries.${detected}`, { defaultValue: detected }) : null;
 
   const s = status.settings;
+  const exporting = Boolean(busy.export);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
@@ -84,12 +90,6 @@ export const SettingsScreen: React.FC = () => {
             </div>
           </div>
 
-          <SettingToggleRow
-            title={t('settings.telemetry')}
-            desc={t('settings.telemetryDesc')}
-            checked={s.telemetry_opt_in}
-            onChange={(v) => updateSettings({ telemetry_opt_in: v })}
-          />
         </SettingsGroup>
 
         {/* Group 3: General (Language + Country + Updates) */}
@@ -139,7 +139,11 @@ export const SettingsScreen: React.FC = () => {
                 color: 'var(--text-primary)',
               }}
             >
-              <option value="auto">{t('settings.countryAuto', { country: detectedCountryName })}</option>
+              <option value="auto">
+                {detectedCountryName
+                  ? t('settings.countryAuto', { country: detectedCountryName })
+                  : t('settings.countryAutoUnknown')}
+              </option>
               <option value="RU">{t('countries.RU')}</option>
               <option value="VN">{t('countries.VN')}</option>
             </select>
@@ -174,28 +178,58 @@ export const SettingsScreen: React.FC = () => {
           <div style={rowStyle}>
             <div style={copyStyle}>
               <span style={titleStyle}>{t('settings.exportDiag')}</span>
-              <span style={descStyle}>
-                {exportPath ? exportPath : t('settings.exportDiagDesc')}
-              </span>
+              {exportResult && 'path' in exportResult ? (
+                <span role="status" style={{ ...descStyle, color: 'var(--text-secondary)', wordBreak: 'break-all' }}>
+                  {t('settings.exportSaved', { path: exportResult.path })}
+                </span>
+              ) : exportResult && 'error' in exportResult ? (
+                <span role="alert" style={{ ...descStyle, color: 'var(--badge-err-text)' }}>
+                  {exportResult.error === 'service_unavailable'
+                    ? t('errors.service_unavailable')
+                    : t('settings.exportFailed')}
+                </span>
+              ) : (
+                <span style={descStyle}>{t('settings.exportDiagDesc')}</span>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                const p = await exportDiagnostics();
-                if (p) setExportPath(p);
-              }}
-              style={{
-                height: 30,
-                padding: '0 12px',
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--bg-elevated)',
-                color: 'var(--text-primary)',
-                fontSize: 12,
-                fontWeight: 500,
-              }}
-            >
-              {t('settings.exportButton')}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              {exportResult && 'path' in exportResult && (
+                <button
+                  type="button"
+                  onClick={() => revealExportedFile(exportResult.path)}
+                  style={{
+                    height: 30,
+                    padding: '0 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-elevated)',
+                    color: 'var(--text-secondary)',
+                    fontSize: 12,
+                    fontWeight: 500,
+                  }}
+                >
+                  {t('settings.showInFolder')}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={async () => {
+                  setExportResult(null);
+                  setExportResult(await exportDiagnostics());
+                }}
+                style={{
+                  height: 30,
+                  padding: '0 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  fontWeight: 500,
+                }}
+              >
+                {exporting ? t('settings.exporting') : t('settings.exportButton')}
+              </button>
+            </div>
           </div>
 
           <div style={{ ...rowStyle, flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
@@ -283,9 +317,9 @@ export const SettingsScreen: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                 <button
                   type="button"
+                  disabled={Boolean(busy.reset)}
                   onClick={async () => {
-                    await resetAll(keepVpn);
-                    setConfirmingReset(false);
+                    if (await resetAll(keepVpn)) setConfirmingReset(false);
                   }}
                   style={{
                     height: 32,
@@ -351,7 +385,7 @@ export const SettingsScreen: React.FC = () => {
             . : - = - : .
           </span>
         </div>
-        <span>{t('app.updatesInstalled')}</span>
+        {status.catalog_version && <span>{t('app.catalogVersion', { version: status.catalog_version })}</span>}
       </footer>
     </div>
   );

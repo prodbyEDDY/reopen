@@ -52,10 +52,17 @@ pnpm --filter @reopen/desktop tauri build --bundles nsis
 
 ### Установка и удаление службы (требуются права администратора)
 
-Reopen никогда не меняет настройки сети без вашего запуска:
-- Установка службы: откройте PowerShell **от имени администратора** и выполните `.\scripts\install-service.ps1`
-- Полное удаление службы, откат DNS (IPv4 + IPv6), выгрузка WinDivert (если не используется другими) и очистка автозапуска: `.\scripts\uninstall-service.ps1`
-- Ручная сквозная проверка Steam (Вьетнам): `.\scripts\dev-steam-check.ps1 -Action on` / `-Action off`
+Установщик NSIS всё делает сам: служба регистрирует себя командой `reopen-service.exe --install`
+(папка данных с ACL по SID, автозапуск с задержкой, перезапуск при сбое) и удаляет себя командой
+`--uninstall` (остановка → служба сама возвращает DNS и закрывает winws2/sing-box → удаление службы →
+выгрузка WinDivert, если им больше никто не пользуется → удаление `%ProgramData%\Reopen`).
+Кнопка «Починить» в приложении запускает `reopen-service.exe --repair` с запросом UAC.
+
+Для разработки без установщика:
+- `scripts\dev-run-service.cmd` — запустить службу в окне консоли (UAC), Ctrl+C — остановить с откатом DNS;
+  `scripts\dev-rpc.ps1 -Watch` — смотреть события, `scripts\dev-rpc.ps1 '{"id":1,"method":"getStatus"}'` — запрос.
+- `scripts\install-service.ps1` / `scripts\uninstall-service.ps1` (от администратора) — поставить/убрать службу
+  в `Program Files\Reopen` из `target\release` + `resources\bin`.
 
 ### Частые проблемы и решения
 
@@ -94,7 +101,10 @@ pnpm install
 pnpm check
 node --test server/src/server.test.mjs
 .\resources\fetch.ps1
-cargo build --release -p reopen-service
+# Optional: enable signed remote catalog updates (64-hex Ed25519 public key, see scripts/sign-catalog.mjs)
+# $env:REOPEN_CATALOG_PUBKEY = "<hex>"
+# Builds the UI, the service (beforeBuildCommand) and an NSIS installer that bundles
+# reopen-service.exe + winws2 + sing-box + rule-sets:
 pnpm --filter @reopen/desktop tauri build --bundles nsis
 ```
 

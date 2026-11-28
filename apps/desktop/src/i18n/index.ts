@@ -2,6 +2,8 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import ru from '@locales/ru.json';
 import en from '@locales/en.json';
+import helpRu from '@locales/help.ru.json';
+import helpEn from '@locales/help.en.json';
 
 export function resolveInitialLanguage(override?: string): 'ru' | 'en' {
   if (override === 'ru' || override === 'en') return override;
@@ -11,8 +13,8 @@ export function resolveInitialLanguage(override?: string): 'ru' | 'en' {
 
 i18n.use(initReactI18next).init({
   resources: {
-    ru: { translation: ru },
-    en: { translation: en },
+    ru: { translation: ru, help: helpRu },
+    en: { translation: en, help: helpEn },
   },
   lng: resolveInitialLanguage(),
   fallbackLng: 'en',

@@ -1,4 +1,6 @@
-use crate::vpn_parser::{TlsConfig, TransportConfig, VpnProtocol, VpnServerConfig};
+use crate::vpn_parser::{
+    check_singbox_compat, normalize_server, TlsConfig, TransportConfig, VpnProtocol, VpnServerConfig,
+};
 use reopen_ipc::VpnScope;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -94,9 +96,88 @@ fn build_tls_json(tls: &TlsConfig) -> Option<Value> {
         );
     }
     if let Some(ref ech) = tls.ech_config {
-        obj.insert("ech".into(), json!({ "enabled": true, "config": [ech] }));
+        // sing-box expects PEM lines here (raw base64 fails with "invalid ECH configs pem").
+        let body: String = ech
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("-----"))
+            .collect();
+        if !body.is_empty() {
+            obj.insert(
+                "ech".into(),
+                json!({
+                    "enabled": true,
+                    "config": ["-----BEGIN ECH CONFIGS-----", body, "-----END ECH CONFIGS-----"]
+                }),
+            );
+        }
     }
     Some(Value::Object(obj))
+}
+
+/// Lower-cases, punycodes and de-duplicates a domain list for `domain_suffix`
+/// (`*.example.com` / `.example.com` -> `example.com`); garbage entries are dropped.
+fn sanitize_domain_list(list: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    list.iter()
+        .filter_map(|d| {
+            let t = d.trim().trim_start_matches("*.").trim_start_matches('.').trim_end_matches('.');
+            if t.is_empty() {
+                return None;
+            }
+            let ascii = idna::domain_to_ascii(t).ok()?.to_ascii_lowercase();
+            let ok = !ascii.is_empty()
+                && ascii.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+            (ok && seen.insert(ascii.clone())).then_some(ascii)
+        })
+        .collect()
+}
+
+/// Normalizes the servers, drops duplicate ids (sing-box rejects duplicate tags) and, when
+/// `skip_incompatible` is set, servers that sing-box would refuse to load. If that would leave
+/// nothing, the unfiltered list is kept so sing-box reports the precise error.
+fn prepare_servers(servers: &[VpnServerConfig], skip_incompatible: bool) -> Vec<VpnServerConfig> {
+    let mut seen = BTreeSet::new();
+    let unique: Vec<VpnServerConfig> = servers
+        .iter()
+        .cloned()
+        .map(normalize_server)
+        .filter(|s| seen.insert(s.id.clone()))
+        .collect();
+    if !skip_incompatible {
+        return unique;
+    }
+    let usable: Vec<VpnServerConfig> = unique
+        .iter()
+        .filter(|s| match check_singbox_compat(s) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(server_id = %s.id, error = %e, "skipping VPN server sing-box cannot load");
+                false
+            }
+        })
+        .cloned()
+        .collect();
+    if usable.is_empty() {
+        unique
+    } else {
+        usable
+    }
+}
+
+/// `/32` or `/128` for servers given as IP literals, so the TUN never captures traffic to the
+/// VPN server itself (defence in depth on top of `auto_detect_interface`).
+fn server_ip_exclusions(servers: &[VpnServerConfig]) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for s in servers {
+        if let Ok(ip) = s.host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>() {
+            out.insert(match ip {
+                std::net::IpAddr::V4(v4) => format!("{v4}/32"),
+                std::net::IpAddr::V6(v6) => format!("{v6}/128"),
+            });
+        }
+    }
+    out.into_iter().collect()
 }
 
 fn build_transport_json(tr: &TransportConfig) -> Value {
@@ -334,10 +415,21 @@ fn compile_server_node(tag: &str, srv: &VpnServerConfig) -> CompiledNode {
     }
 }
 
-/// Generates a strict, zero-deprecation **`sing-box v1.14.6`** configuration JSON (Section 7.1, 7.4, 7.5).
-/// - Zero deprecated fields (`geoip`, `geosite`, `inet4_address`, `inbound.sniff`, `independent_cache`,
-///   `store_rdrc`, `download_detour`, legacy DNS `address`, or `"detour": "direct"`).
-/// - `clash_api` disabled and zero permanent mixed/SOCKS ports exposed.
+/// Generates a **`sing-box v1.14.6`** TUN configuration JSON (Section 7.1, 7.4, 7.5), validated
+/// against the real binary with `sing-box check` (see `tests/singbox_check.rs`).
+///
+/// Semantics:
+/// - `VpnScope::Blocked`: only `vpn_domains` go through `proxy` (and are resolved through the
+///   tunnel); everything else goes `direct`. `direct_domains` override `vpn_domains`.
+/// - `VpnScope::All`: everything goes through `proxy` (DNS too) except `direct_domains` and, when
+///   `ru_direct` is set, Russian domains/IPs (`geosite-category-ru`, `geosite-tld-ru`, `geoip-ru`).
+/// - Private/LAN ranges always go direct; DNS is hijacked by the TUN and only ever sent over DoH
+///   (direct or tunnelled), never to the ISP resolver.
+/// - No listening sockets (no mixed/socks inbound, no `clash_api`); sing-box's own sockets are
+///   bound to the physical NIC (`auto_detect_interface`) and literal server IPs are excluded from
+///   the TUN routes, so there is no routing loop.
+/// - No deprecated fields (`geoip`, `geosite`, `inet4_address`, `inbound.sniff`,
+///   `independent_cache`, `store_rdrc`, `download_detour`, legacy DNS `address`).
 pub fn generate_singbox_config(
     servers: &[VpnServerConfig],
     opts: &SingboxGenOptions,
@@ -348,11 +440,13 @@ pub fn generate_singbox_config(
 
     let mut outbounds: Vec<Value> = Vec::new();
     let mut endpoints: Vec<Value> = Vec::new();
+    let auto = opts.selected_server_id == "auto";
+    let pool = prepare_servers(servers, auto);
+    let used_servers: Vec<VpnServerConfig>;
 
-    let use_urltest = opts.selected_server_id == "auto" && servers.len() > 1;
-    if use_urltest {
+    if auto && pool.len() > 1 {
         let mut member_tags = Vec::new();
-        for srv in servers {
+        for srv in &pool {
             member_tags.push(srv.id.clone());
             match compile_server_node(&srv.id, srv) {
                 CompiledNode::Outbound(v) => outbounds.push(v),
@@ -372,19 +466,24 @@ pub fn generate_singbox_config(
                 "interrupt_exist_connections": false
             }),
         );
+        used_servers = pool;
     } else {
-        let chosen = if opts.selected_server_id == "auto" {
-            &servers[0]
+        let chosen = if auto {
+            pool.first().ok_or(SingboxConfigError::NoServers)?.clone()
         } else {
-            servers
-                .iter()
+            pool.iter()
                 .find(|s| s.id == opts.selected_server_id)
+                .cloned()
                 .ok_or_else(|| SingboxConfigError::ServerNotFound(opts.selected_server_id.clone()))?
         };
-        match compile_server_node("proxy", chosen) {
+        if let Err(e) = check_singbox_compat(&chosen) {
+            tracing::warn!(server_id = %chosen.id, error = %e, "selected VPN server will likely be rejected by sing-box");
+        }
+        match compile_server_node("proxy", &chosen) {
             CompiledNode::Outbound(v) => outbounds.push(v),
             CompiledNode::Endpoint(v) => endpoints.push(v),
         }
+        used_servers = vec![chosen];
     }
 
     outbounds.push(json!({
@@ -392,7 +491,12 @@ pub fn generate_singbox_config(
         "tag": "direct"
     }));
 
-    let include_ru_rules = opts.scope == VpnScope::Blocked || opts.ru_direct;
+    let vpn_domains = sanitize_domain_list(&opts.vpn_domains);
+    let direct_domains = sanitize_domain_list(&opts.direct_domains);
+
+    // In scope Blocked everything that is not explicitly listed already goes direct, so RU
+    // rule-sets would only be able to steal user-chosen VPN domains: they are scope-All only.
+    let include_ru_rules = opts.scope == VpnScope::All && opts.ru_direct;
     let mut rule_sets: Vec<Value> = Vec::new();
     let mut dns_rules: Vec<Value> = Vec::new();
     let mut route_rules: Vec<Value> = vec![
@@ -401,11 +505,11 @@ pub fn generate_singbox_config(
         json!({ "ip_is_private": true, "action": "route", "outbound": "direct" }),
     ];
 
-    if !opts.direct_domains.is_empty() {
+    if !direct_domains.is_empty() {
         rule_sets.push(json!({
             "type": "inline",
             "tag": "reopen-direct-domains",
-            "rules": [{ "domain_suffix": opts.direct_domains }]
+            "rules": [{ "domain_suffix": direct_domains }]
         }));
         dns_rules.push(json!({
             "rule_set": ["reopen-direct-domains"],
@@ -420,33 +524,30 @@ pub fn generate_singbox_config(
     }
 
     if include_ru_rules {
-        rule_sets.push(json!({
-            "type": "remote",
-            "tag": "geosite-category-ru",
-            "format": "binary",
-            "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
-            "initial_path": format!(r"{}\geosite-category-ru.srs", opts.rules_dir),
-            "http_client": "http-proxy",
-            "update_interval": "7d"
-        }));
-        rule_sets.push(json!({
-            "type": "remote",
-            "tag": "geosite-tld-ru",
-            "format": "binary",
-            "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-tld-ru.srs",
-            "initial_path": format!(r"{}\geosite-tld-ru.srs", opts.rules_dir),
-            "http_client": "http-proxy",
-            "update_interval": "7d"
-        }));
-        rule_sets.push(json!({
-            "type": "remote",
-            "tag": "geoip-ru",
-            "format": "binary",
-            "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs",
-            "initial_path": format!(r"{}\geoip-ru.srs", opts.rules_dir),
-            "http_client": "http-proxy",
-            "update_interval": "7d"
-        }));
+        let remote = |tag: &str, url: &str| {
+            json!({
+                "type": "remote",
+                "tag": tag,
+                "format": "binary",
+                "url": url,
+                // shipped offline copy, used until the first successful (tunnelled) download
+                "initial_path": format!(r"{}\{}.srs", opts.rules_dir.trim_end_matches(['\\', '/']), tag),
+                "http_client": "http-proxy",
+                "update_interval": "7d"
+            })
+        };
+        rule_sets.push(remote(
+            "geosite-category-ru",
+            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
+        ));
+        rule_sets.push(remote(
+            "geosite-tld-ru",
+            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-tld-ru.srs",
+        ));
+        rule_sets.push(remote(
+            "geoip-ru",
+            "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs",
+        ));
 
         // DNS rules reference ONLY domain rule-sets (never IP-only geoip-ru without match_response)
         dns_rules.push(json!({
@@ -463,11 +564,11 @@ pub fn generate_singbox_config(
 
     let (dns_final, route_final) = match opts.scope {
         VpnScope::Blocked => {
-            if !opts.vpn_domains.is_empty() {
+            if !vpn_domains.is_empty() {
                 rule_sets.push(json!({
                     "type": "inline",
                     "tag": "reopen-vpn-domains",
-                    "rules": [{ "domain_suffix": opts.vpn_domains }]
+                    "rules": [{ "domain_suffix": vpn_domains }]
                 }));
                 dns_rules.push(json!({
                     "rule_set": ["reopen-vpn-domains"],
@@ -485,15 +586,30 @@ pub fn generate_singbox_config(
         VpnScope::All => ("dns-proxy", "proxy"),
     };
 
+    let mut route_exclude_address: Vec<String> = [
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "fc00::/7",
+        "fe80::/10",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    route_exclude_address.extend(server_ip_exclusions(&used_servers));
+
     let mut root = serde_json::Map::new();
     root.insert("log".into(), json!({ "level": "warn", "timestamp": true }));
+    // Used only to refresh remote rule-sets, always through the tunnel.
     root.insert(
         "http_clients".into(),
         json!([
             { "tag": "http-proxy", "detour": "proxy" }
         ]),
     );
-    // CRITICAL v1.14.6: `dns-direct` MUST NOT specify `"detour": "direct"`!
+    // `dns-direct` has no `detour`: in the typed (1.12+) DNS server format that means a direct
+    // dial through the default (physical, auto-detected) interface.
     root.insert(
         "dns".into(),
         json!({
@@ -517,7 +633,9 @@ pub fn generate_singbox_config(
             "rules": dns_rules,
             "final": dns_final,
             "strategy": "prefer_ipv4",
-            "timeout": "5s"
+            "timeout": "5s",
+            // lets domain rules match connections whose domain cannot be sniffed (no SNI/Host)
+            "reverse_mapping": true
         }),
     );
     root.insert(
@@ -530,17 +648,13 @@ pub fn generate_singbox_config(
                 "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
                 "mtu": 1400,
                 "auto_route": true,
+                // Windows: blocks port-53 traffic on non-TUN interfaces (no ISP DNS leak)
                 "strict_route": true,
                 "dns_mode": "hijack",
+                // valid in 1.14.x (official build has with_gvisor); `stack` is deprecated in 1.15
+                // and must be removed when upgrading.
                 "stack": "mixed",
-                "route_exclude_address": [
-                    "10.0.0.0/8",
-                    "172.16.0.0/12",
-                    "192.168.0.0/16",
-                    "169.254.0.0/16",
-                    "fc00::/7",
-                    "fe80::/10"
-                ]
+                "route_exclude_address": route_exclude_address
             }
         ]),
     );
@@ -574,7 +688,9 @@ pub fn generate_singbox_config(
 }
 
 /// Generates a short-lived, zero-TUN ephemeral probe config for URL latency testing each server
-/// through `127.0.0.1:<port>` via SOCKS5 `auth_user` routing (no `clash_api`, no permanent port).
+/// through `127.0.0.1:<port>` via SOCKS5 `auth_user` routing (username = server id, password
+/// `probe`; no `clash_api`, no permanent port). Sockets are bound to the physical interface so a
+/// running Reopen TUN does not wrap the probe traffic into the active tunnel.
 pub fn generate_ephemeral_probe_config(
     servers: &[VpnServerConfig],
     listen_port: u16,
@@ -587,14 +703,14 @@ pub fn generate_ephemeral_probe_config(
     let mut endpoints = Vec::new();
     let mut rules = Vec::new();
 
-    for srv in servers {
+    for srv in prepare_servers(servers, true) {
         users.push(json!({ "username": srv.id, "password": "probe" }));
         rules.push(json!({
             "auth_user": [srv.id],
             "action": "route",
             "outbound": srv.id
         }));
-        match compile_server_node(&srv.id, srv) {
+        match compile_server_node(&srv.id, &srv) {
             CompiledNode::Outbound(v) => outbounds.push(v),
             CompiledNode::Endpoint(v) => endpoints.push(v),
         }
@@ -637,6 +753,7 @@ pub fn generate_ephemeral_probe_config(
     root.insert(
         "route".into(),
         json!({
+            "auto_detect_interface": true,
             "default_domain_resolver": "dns-direct",
             "rules": rules,
             "final": "direct"
@@ -673,8 +790,8 @@ mod tests {
     }
 
     #[test]
-    fn mode_a_blocked_routes_ru_direct_and_only_vpn_domains_through_proxy() {
-        let s1 = parse_vpn_uri("vless://11111111-2222-3333-4444-555555555555@nl.example.com:443?security=reality&pbk=PUB&sid=01&flow=xtls-rprx-vision#NL").unwrap();
+    fn mode_a_blocked_routes_only_vpn_domains_through_proxy() {
+        let s1 = parse_vpn_uri("vless://11111111-2222-3333-4444-555555555555@nl.example.com:443?security=reality&pbk=Ty7Eu9lx2Fe66UpWYjzhBTcFWyE9JDPWS2TnveCUvCU&sid=01&flow=xtls-rprx-vision#NL").unwrap();
         let s2 = parse_vpn_uri("hysteria2://pass@de.example.com:443?sni=de.example.com#DE").unwrap();
         let opts = SingboxGenOptions {
             scope: VpnScope::Blocked,
@@ -690,12 +807,18 @@ mod tests {
         assert_eq!(cfg["outbounds"][0]["type"], "urltest");
         assert_eq!(cfg["inbounds"][0]["dns_mode"], "hijack");
         assert_eq!(cfg["inbounds"][0]["strict_route"], true);
+        // RU rule-sets are pointless in scope Blocked (final is direct) and must never steal VPN domains.
+        assert!(cfg["route"]["rule_set"].as_array().unwrap().iter().all(|rs| rs["type"] != "remote"));
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let proxied: Vec<_> = rules.iter().filter(|r| r["outbound"] == "proxy").collect();
+        assert_eq!(proxied.len(), 1);
+        assert_eq!(proxied[0]["rule_set"][0], "reopen-vpn-domains");
     }
 
     #[test]
     fn mode_b_all_respects_ru_direct_toggle_and_places_wireguard_in_endpoints() {
         let wg = parse_vpn_uri(
-            "wireguard://PRIV%3D@wg.example.com:51820?publickey=PUB%3D&address=10.0.0.2/32#SE",
+            "wireguard://4M0W1xK3KHTAdq7xS6FUKAfcBgUaL%2B%2Bt3IGRqNq8lW8%3D@wg.example.com:51820?publickey=nKoM%2FWfMmKen8UJFVoATAvlkz80S7oon2ws6y0GoXTs%3D&address=10.0.0.2/32#SE",
         )
         .unwrap();
 

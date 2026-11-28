@@ -1,0 +1,280 @@
+{
+  "nav": "Help",
+  "hero": {
+    "eyebrow": "Guide",
+    "title": "How Reopen works",
+    "subtitle": "Everything you need on one page: how to turn it on, how bypass differs from a VPN, what the statuses mean and what to do if something still won't open.",
+    "readTime": "5 min read"
+  },
+  "toc": {
+    "title": "On this page"
+  },
+  "start": {
+    "title": "Quick start",
+    "lead": "Three steps and blocked services open again. Nothing to configure by hand.",
+    "steps": [
+      {
+        "title": "Check",
+        "text": "Reopen checks which services don't open on your network and why. Takes 1–2 minutes."
+      },
+      {
+        "title": "One button",
+        "text": "Press the big button on the home screen. Bypass turns on only for the services that need it."
+      },
+      {
+        "title": "Done",
+        "text": "Your browser, Steam, Discord and other apps work as usual. Reopen keeps an eye on things so they keep opening."
+      }
+    ]
+  },
+  "modes": {
+    "title": "Bypass vs VPN",
+    "lead": "Reopen has two independent tools. Bypass is usually enough; a VPN is only needed for some services.",
+    "bypass": {
+      "title": "Bypass",
+      "tag": "On by default",
+      "points": [
+        "Your IP address stays the same — sites see you as usual",
+        "Full speed: traffic goes directly, no third-party servers",
+        "Free, no sign-up",
+        "Helps when your provider blocks a site by its name — that's most cases"
+      ]
+    },
+    "vpn": {
+      "title": "VPN",
+      "tag": "Bring your own link",
+      "points": [
+        "Traffic goes through a server in another country",
+        "Needed when a service is blocked completely or refuses your country itself",
+        "Works with a link or subscription from any VPN provider",
+        "By default only the services that need it go through the VPN"
+      ]
+    },
+    "together": "You can use both at once: bypass for most services, VPN only where nothing else helps. A site never goes two ways at the same time."
+  },
+  "how": {
+    "title": "How bypass works",
+    "lead": "Your provider looks at the very start of a connection and decides by the site's name whether to let it through. Reopen reshapes that start so the filter doesn't recognise the site, while the site itself receives everything as usual.",
+    "points": [
+      {
+        "title": "Reshapes the connection start",
+        "text": "The first packets to a blocked site arrive in a different form, and the provider's filter lets them pass. The content stays the same."
+      },
+      {
+        "title": "Fixes fake addresses",
+        "text": "If your provider returns a wrong address for a site, Reopen turns on Safe DNS. It restores your previous settings when bypass is turned off."
+      },
+      {
+        "title": "Leaves the rest alone",
+        "text": "Sites that open anyway go as usual. Bypass runs only on your computer; nothing is sent anywhere."
+      }
+    ]
+  },
+  "statuses": {
+    "title": "What the statuses mean",
+    "lead": "The badge colour on a service card tells you its state at a glance.",
+    "items": [
+      {
+        "variant": "ok",
+        "label": "Works",
+        "text": "The service opens through Reopen."
+      },
+      {
+        "variant": "idle",
+        "label": "No help needed",
+        "text": "The service opens without bypass; Reopen leaves it alone."
+      },
+      {
+        "variant": "scan",
+        "label": "Checking",
+        "text": "A check is running, usually a few seconds."
+      },
+      {
+        "variant": "vpn",
+        "label": "Needs VPN",
+        "text": "The service is blocked completely or refuses your country. Only a VPN helps."
+      },
+      {
+        "variant": "err",
+        "label": "Doesn't open",
+        "text": "No working method was found. Press \"Find again\" or route the service through the VPN."
+      },
+      {
+        "variant": "idle",
+        "label": "Off",
+        "text": "You turned bypass off for this service."
+      }
+    ]
+  },
+  "services": {
+    "title": "Services and your own sites",
+    "points": [
+      "The catalog lists popular services blocked in your country. The list depends on your network's country.",
+      "Six services are pinned on the home screen. Pin another one from the row menu on the Services screen.",
+      "For each service you can choose a route: Bypass, VPN or Direct.",
+      "Site not listed? Press \"Add site\" and type its address, e.g. example.com. Reopen checks it separately."
+    ]
+  },
+  "vpn": {
+    "title": "Connecting a VPN",
+    "lead": "Reopen doesn't sell a VPN — you bring your own. A link or subscription from any provider works.",
+    "steps": [
+      "Copy the link or subscription URL from your VPN provider.",
+      "Open the VPN screen and paste it. If the link is already on your clipboard, Reopen offers to add it.",
+      "Pick a server or keep \"Auto: fastest\" and turn the VPN on."
+    ],
+    "formatsTitle": "Supported",
+    "formats": [
+      "vless",
+      "vmess",
+      "trojan",
+      "shadowsocks",
+      "hysteria2",
+      "tuic",
+      "wireguard",
+      "subscriptions"
+    ],
+    "routingTitle": "What goes through the VPN",
+    "routing": [
+      {
+        "title": "Blocked only",
+        "text": "Only services that need it go through the VPN. Everything else goes direct at full speed. Recommended."
+      },
+      {
+        "title": "All traffic",
+        "text": "Everything goes through the VPN except your home network. \"Russian sites direct\" keeps banks and government services off the VPN."
+      }
+    ],
+    "tip": "If the VPN won't connect in Russia, ask your provider for a Reality link — those connections are blocked least often.",
+    "happ": "Links like happ://crypt… are encrypted by the Happ app and don't work elsewhere. Ask your provider for a regular link or subscription."
+  },
+  "dns": {
+    "title": "Safe DNS",
+    "lead": "DNS turns a site's name into an address. Some providers answer wrongly, so a site won't open even if it isn't blocked itself.",
+    "modes": [
+      {
+        "title": "Auto",
+        "text": "Turns on only if the check found fake addresses. Default mode."
+      },
+      {
+        "title": "Always",
+        "text": "Safe DNS is on whenever bypass is on."
+      },
+      {
+        "title": "Off",
+        "text": "Reopen doesn't touch DNS settings."
+      }
+    ],
+    "note": "Before changing anything, Reopen saves your settings and restores them when you turn it off, uninstall the app, or even after a crash."
+  },
+  "game": {
+    "title": "Game mode",
+    "text": "Some anti-cheats (Vanguard, FACEIT, sometimes Easy Anti-Cheat and BattlEye) dislike programs that work with the network. While such a game is running, Reopen pauses bypass and resumes it after you quit. The \"Paused — game\" badge shows when this happens. You can turn the mode off in Settings."
+  },
+  "country": {
+    "title": "Country and networks",
+    "points": [
+      "The country is detected from your network, not your language: in Vietnam you get Vietnamese blocks, in Russia — Russian ones.",
+      "You can pick the country manually in Settings. Auto-detection then won't change it.",
+      "Reopen remembers every network separately. On a new network it offers to check services again."
+    ]
+  },
+  "trouble": {
+    "title": "If something doesn't work",
+    "lead": "Go through the steps top to bottom — the first two usually do it.",
+    "steps": [
+      {
+        "title": "Rescan",
+        "text": "The button at the bottom of the home screen. Blocks change, and Reopen will find a new way."
+      },
+      {
+        "title": "Find again for one service",
+        "text": "On the Services screen, open the row and press \"Find again\"."
+      },
+      {
+        "title": "Turn off other VPNs and bypass tools",
+        "text": "WARP, other VPNs and bypass apps interfere with the check. Reopen warns you if it finds them."
+      },
+      {
+        "title": "Try the VPN",
+        "text": "If a service is marked \"Needs VPN\", bypass won't help it."
+      },
+      {
+        "title": "Send diagnostics",
+        "text": "Settings → \"Export diagnostics\". Send the file to whoever helps you with Reopen: it contains no links, passwords or list of sites."
+      },
+      {
+        "title": "Reset settings",
+        "text": "Settings → \"Reset everything\". Reopen restores DNS and everything it changed."
+      }
+    ]
+  },
+  "faq": {
+    "title": "Questions and answers",
+    "items": [
+      {
+        "q": "Will Reopen slow my internet down?",
+        "a": "No. Bypass only touches blocked services, and traffic goes directly with no servers in between. Speed may drop only with the VPN on — it depends on your VPN server."
+      },
+      {
+        "q": "Why does my antivirus complain?",
+        "a": "For bypass Reopen uses a network driver that some antiviruses mistakenly flag. We never ask you to disable your antivirus. If files get quarantined, Reopen shows it and explains how to restore them."
+      },
+      {
+        "q": "Can Reopen see which sites I visit?",
+        "a": "No. Everything runs on your computer. Reopen sends no history, links or passwords anywhere — it has no server of its own."
+      },
+      {
+        "q": "Do I need to pay?",
+        "a": "Bypass is free. You only pay your own VPN provider if you use one."
+      },
+      {
+        "q": "Can I play games with Reopen on?",
+        "a": "Yes. Bypass doesn't touch game traffic, and for games with anti-cheat there's game mode — it pauses bypass automatically."
+      },
+      {
+        "q": "How do I uninstall Reopen completely?",
+        "a": "Use Windows \"Add or remove programs\". Before uninstalling, Reopen restores your DNS settings and removes everything it installed."
+      }
+    ]
+  },
+  "privacy": {
+    "title": "Privacy",
+    "points": [
+      "VPN links and subscriptions are stored encrypted and never appear in logs.",
+      "To detect your country and provider, Reopen makes one request to a public service — the same way any website sees your IP.",
+      "Reopen works without any server or account of its own: it sends nothing about you anywhere."
+    ]
+  },
+  "keys": {
+    "title": "Keyboard shortcuts",
+    "items": [
+      {
+        "keys": [
+          "Ctrl",
+          "1–5"
+        ],
+        "text": "Switch sections"
+      },
+      {
+        "keys": [
+          "Ctrl",
+          "Enter"
+        ],
+        "text": "Turn bypass on or off"
+      },
+      {
+        "keys": [
+          "F1"
+        ],
+        "text": "Open help"
+      }
+    ]
+  },
+  "footer": {
+    "title": "Didn't find an answer?",
+    "text": "Save diagnostics (Settings → \"Export diagnostics\") and send the file to whoever helps you with Reopen. It contains no links, passwords or list of sites.",
+    "rescan": "Rescan",
+    "diagnostics": "Export diagnostics"
+  }
+}

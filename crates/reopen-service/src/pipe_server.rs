@@ -1,17 +1,19 @@
 use crate::dpapi;
+use crate::engine::Engine;
+use crate::paths::Paths;
+use crate::state::{derive_custom_domains, derive_services, PersistedState};
 use chrono::Utc;
-use reopen_core::catalog::load_embedded_catalog;
 use reopen_core::diagnostics::export_diagnostics_zip;
 use reopen_core::domain::validate_custom_domain;
 use reopen_core::redact::redact_secrets;
 use reopen_core::vpn_parser::{
-    fetch_subscription_with_ua_rotation, parse_subscription_body, parse_vpn_uri, unwrap_deep_link,
-    VpnParseError, VpnServerConfig,
+    check_singbox_compat, fetch_subscription_with_ua_rotation, normalize_server,
+    parse_subscription_body, parse_vpn_uri, unwrap_deep_link, VpnParseError, VpnServerConfig,
 };
 use reopen_ipc::{
     AppSettings, CustomDomainEntry, ErrorCode, NetworkProfileSummary, RpcEnvelope, RpcError,
-    RpcRequest, RpcResponse, ScanDepth, ScanScope, ServiceEvent, ServiceRoute,
-    ServiceRuntimeStatus, ServiceState, SystemStatus, MAX_FRAME_BYTES,
+    RpcRequest, RpcResponse, ScanScope, ServiceEvent, ServiceRoute, ServiceState,
+    SubscriptionInfo, SystemStatus, MAX_FRAME_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -28,62 +30,35 @@ pub struct VpnVaultPayload {
 }
 
 pub struct ServiceStateStore {
+    /// The view sent to the UI. Derived from `persisted` + runtime facts.
     pub status: RwLock<SystemStatus>,
+    /// Source of truth for settings, user choices, scan results per network.
+    /// Lock order: `persisted` before `status`.
+    pub persisted: RwLock<PersistedState>,
     pub events: broadcast::Sender<ServiceEvent>,
     pub logs: RwLock<Vec<String>>,
     pub scan_cancel: Arc<AtomicBool>,
     /// DPAPI-encrypted VPN vault (UUIDs, passwords, subscription URLs — never stored plaintext in status/logs)
     pub encrypted_vpn_vault: RwLock<Option<Vec<u8>>>,
+    pub engine: Arc<Engine>,
+    persist_enabled: bool,
+    persist_lock: tokio::sync::Mutex<()>,
+}
+
+fn vpn_error_code(e: &VpnParseError) -> ErrorCode {
+    match e {
+        VpnParseError::EncryptedHappFormat => ErrorCode::VpnHappEncrypted,
+        _ => ErrorCode::VpnParseError,
+    }
+}
+
+fn to_json<T: Serialize>(v: &T) -> Result<serde_json::Value, RpcError> {
+    serde_json::to_value(v).map_err(|_| RpcError::new(ErrorCode::Internal, None))
 }
 
 impl ServiceStateStore {
-    fn build_services_map(country: &str) -> (String, BTreeMap<String, ServiceRuntimeStatus>) {
-        let mut map = BTreeMap::new();
-        let mut version = "2026-11-28".to_string();
-        if let Ok(cat) = load_embedded_catalog() {
-            version = cat.version.clone();
-            for svc in &cat.services {
-                let reg = svc.regions.get(country);
-                let is_vpn_only = reg.map(|r| r.is_vpn_only()).unwrap_or(false);
-                let pinned = reg.and_then(|r| r.pin_rank).map(|r| r <= 6).unwrap_or(false);
-                let state = if let Some(r) = reg {
-                    if r.block == "geo_block" {
-                        ServiceState::GeoBlock
-                    } else if r.block == "ip_block" {
-                        ServiceState::NeedVpn
-                    } else {
-                        ServiceState::Waiting
-                    }
-                } else {
-                    ServiceState::Waiting
-                };
-                map.insert(
-                    svc.id.clone(),
-                    ServiceRuntimeStatus {
-                        id: svc.id.clone(),
-                        state,
-                        route: if is_vpn_only {
-                            ServiceRoute::Vpn
-                        } else {
-                            ServiceRoute::Bypass
-                        },
-                        enabled: pinned && !is_vpn_only,
-                        pinned,
-                        strategy_id: None,
-                        classification: None,
-                        last_checked: None,
-                    },
-                );
-            }
-        }
-        (version, map)
-    }
-
-    pub fn new() -> Arc<Self> {
-        let (tx, _) = broadcast::channel(128);
-        let default_country = "VN";
-        let (catalog_version, services) = Self::build_services_map(default_country);
-        let initial = SystemStatus {
+    fn empty_status(app_version: &str, catalog_version: &str) -> SystemStatus {
+        SystemStatus {
             bypass_on: false,
             vpn_on: false,
             vpn_configured: false,
@@ -95,28 +70,152 @@ impl ServiceStateStore {
             missing_binaries: Vec::new(),
             conflicts: Vec::new(),
             network: NetworkProfileSummary {
-                profile_id: "default".into(),
-                country_code: default_country.into(),
-                isp: "Your ISP".into(),
+                profile_id: String::new(),
+                country_code: String::new(),
+                isp: String::new(),
                 asn: None,
                 last_scan_at: None,
                 is_new_network: false,
             },
-            services,
+            services: BTreeMap::new(),
             custom_domains: Vec::new(),
             vpn_servers: Vec::new(),
             subscription: None,
             settings: AppSettings::default(),
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            catalog_version,
-        };
-        Arc::new(Self {
-            status: RwLock::new(initial),
+            app_version: app_version.to_string(),
+            catalog_version: catalog_version.to_string(),
+            bypass_error: None,
+            vpn_error: None,
+        }
+    }
+
+    fn build(paths: Paths, live: bool, persisted: PersistedState, vault: Option<Vec<u8>>) -> Arc<Self> {
+        let (tx, _) = broadcast::channel(256);
+        let engine = Arc::new(Engine::new(paths, live));
+        let status = Self::empty_status(env!("CARGO_PKG_VERSION"), &engine.catalog.version);
+        let store = Arc::new(Self {
+            status: RwLock::new(status),
+            persisted: RwLock::new(persisted),
             events: tx,
             logs: RwLock::new(Vec::new()),
             scan_cancel: Arc::new(AtomicBool::new(false)),
-            encrypted_vpn_vault: RwLock::new(None),
-        })
+            encrypted_vpn_vault: RwLock::new(vault),
+            engine,
+            persist_enabled: live,
+            persist_lock: tokio::sync::Mutex::new(()),
+        });
+        store
+    }
+
+    /// In-memory store without side effects (unit tests, `--console` dry runs).
+    pub fn new() -> Arc<Self> {
+        let store = Self::build(Paths::detect(), false, PersistedState::default(), None);
+        if let Ok(mut st) = store.status.try_write() {
+            if let Ok(p) = store.persisted.try_read() {
+                Self::derive_into(&store.engine, &p, &mut st);
+            }
+        }
+        store
+    }
+
+    /// Production store: loads `state.json` and the DPAPI vault from `%ProgramData%\Reopen`.
+    pub fn open(paths: Paths) -> Arc<Self> {
+        let persisted = PersistedState::load(&paths.state_file());
+        let vault = std::fs::read(paths.vault_file()).ok().filter(|v| !v.is_empty());
+        let store = Self::build(paths, true, persisted, vault);
+        if let Ok(mut st) = store.status.try_write() {
+            if let Ok(p) = store.persisted.try_read() {
+                Self::derive_into(&store.engine, &p, &mut st);
+            }
+        }
+        store
+    }
+
+    fn effective_country(p: &PersistedState) -> String {
+        p.settings
+            .country_override
+            .clone()
+            .filter(|c| c.len() == 2)
+            .or_else(|| {
+                p.profile()
+                    .map(|r| r.country_code.clone())
+                    .filter(|c| c.len() == 2)
+            })
+            .unwrap_or_else(|| "RU".to_string())
+    }
+
+    fn derive_into(engine: &Engine, p: &PersistedState, st: &mut SystemStatus) {
+        let country = Self::effective_country(p);
+        st.services = derive_services(&engine.catalog, &country, &p.prefs, p.profile());
+        st.custom_domains = derive_custom_domains(&p.custom_domains, p.profile());
+        st.settings = p.settings.clone();
+        st.bypass_on = p.bypass_on;
+        st.vpn_on = p.vpn_on;
+        st.first_run = p.first_run;
+        st.subscription = p.subscription.clone();
+        st.vpn_servers = p.vpn_servers.clone();
+        st.vpn_configured = !p.vpn_servers.is_empty();
+        let rec = p.profile();
+        st.network.profile_id = p.current_profile.clone();
+        st.network.country_code = rec.map(|r| r.country_code.clone()).unwrap_or_default();
+        st.network.isp = rec.map(|r| r.isp.clone()).unwrap_or_default();
+        st.network.asn = rec.and_then(|r| r.asn);
+        st.network.last_scan_at = rec.and_then(|r| r.last_scan_at);
+    }
+
+    /// Recomputes the UI view from the persisted state, then applies `f` for runtime facts.
+    pub async fn rebuild_view(&self, f: impl FnOnce(&mut SystemStatus)) {
+        let p = self.persisted.read().await;
+        let mut st = self.status.write().await;
+        Self::derive_into(&self.engine, &p, &mut st);
+        f(&mut st);
+    }
+
+    pub async fn persist(&self) {
+        if !self.persist_enabled {
+            return;
+        }
+        // One writer at a time, and always the newest copy (no older snapshot landing last).
+        let _w = self.persist_lock.lock().await;
+        let p = self.persisted.read().await.clone();
+        let path = self.engine.paths.state_file();
+        if let Err(e) = tokio::task::spawn_blocking(move || p.save(&path)).await.unwrap_or_else(|e| {
+            Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+        }) {
+            tracing::error!("failed to persist state: {e}");
+        }
+    }
+
+    pub async fn broadcast_status(&self) {
+        let snap = self.status.read().await.clone();
+        let _ = self.events.send(ServiceEvent::StatusChanged(snap));
+    }
+
+    async fn snapshot_json(&self) -> Result<serde_json::Value, RpcError> {
+        let snap = self.status.read().await.clone();
+        to_json(&snap)
+    }
+
+    /// Standard tail of every mutating RPC: rebuild view, save, notify, reconcile engine.
+    async fn commit(self: &Arc<Self>) -> Result<serde_json::Value, RpcError> {
+        self.rebuild_view(|_| {}).await;
+        self.persist().await;
+        self.broadcast_status().await;
+        let me = Arc::clone(self);
+        // Reconcile in the background: starting winws2 / sing-box can take seconds.
+        tokio::spawn(async move { me.engine.reconcile(&me).await });
+        self.snapshot_json().await
+    }
+
+    /// Marks the start of a scan. Returns `false` if one is already running.
+    pub async fn begin_scan(&self) -> bool {
+        let mut st = self.status.write().await;
+        if st.scanning {
+            return false;
+        }
+        st.scanning = true;
+        self.scan_cancel.store(false, Ordering::SeqCst);
+        true
     }
 
     pub async fn save_vpn_vault(&self, payload: &VpnVaultPayload) -> Result<(), RpcError> {
@@ -124,8 +223,25 @@ impl ServiceStateStore {
             .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
         let protected = dpapi::protect_bytes(&raw)
             .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
+        if self.persist_enabled {
+            let path = self.engine.paths.vault_file();
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let tmp = path.with_extension("bin.tmp");
+            std::fs::write(&tmp, &protected)
+                .and_then(|_| std::fs::rename(&tmp, &path))
+                .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
+        }
         *self.encrypted_vpn_vault.write().await = Some(protected);
         Ok(())
+    }
+
+    pub async fn clear_vpn_vault(&self) {
+        *self.encrypted_vpn_vault.write().await = None;
+        if self.persist_enabled {
+            let _ = std::fs::remove_file(self.engine.paths.vault_file());
+        }
     }
 
     pub async fn load_vpn_vault(&self) -> Option<VpnVaultPayload> {
@@ -142,6 +258,11 @@ impl ServiceStateStore {
         };
         let safe = redact_secrets(raw_msg, &custom);
         let entry = format!("[{}][{}] {}", Utc::now().to_rfc3339(), level, safe);
+        match level {
+            "error" => tracing::error!("{safe}"),
+            "warn" => tracing::warn!("{safe}"),
+            _ => tracing::info!("{safe}"),
+        }
         {
             let mut logs = self.logs.write().await;
             if logs.len() >= 1000 {
@@ -172,143 +293,188 @@ impl ServiceStateStore {
         }
     }
 
+    fn known_service(&self, id: &str) -> Result<(), RpcError> {
+        if self.engine.service(id).is_some() {
+            Ok(())
+        } else {
+            Err(RpcError::new(ErrorCode::InvalidArgument, None))
+        }
+    }
+
+    async fn apply_vault(self: &Arc<Self>, vault: VpnVaultPayload, sub_info: Option<SubscriptionInfo>) -> Result<serde_json::Value, RpcError> {
+        if vault.servers.is_empty() {
+            return Err(RpcError::new(ErrorCode::VpnParseError, None));
+        }
+        self.save_vpn_vault(&vault).await?;
+        let auto = self.persisted.read().await.settings.vpn_auto_fastest;
+        {
+            let mut p = self.persisted.write().await;
+            let prev_selected = p
+                .vpn_servers
+                .iter()
+                .find(|s| s.selected)
+                .map(|s| s.id.clone());
+            p.vpn_servers = vault
+                .servers
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let selected = match &prev_selected {
+                        Some(id) if !auto => &s.id == id,
+                        _ => i == 0,
+                    };
+                    s.to_summary(selected, None)
+                })
+                .collect();
+            if let Some(si) = sub_info {
+                p.subscription = Some(si);
+            }
+        }
+        self.log_redacted(
+            "info",
+            &format!("Imported {} VPN server(s) into DPAPI vault", vault.servers.len()),
+        )
+        .await;
+        let out = self.commit().await;
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            let _ = me.engine.measure_pings(&me).await;
+        });
+        out
+    }
+
     async fn dispatch(self: &Arc<Self>, req: RpcRequest) -> Result<serde_json::Value, RpcError> {
         match req {
-            RpcRequest::GetStatus => {
-                let st = self.status.read().await.clone();
-                Ok(serde_json::to_value(st).unwrap())
-            }
+            RpcRequest::GetStatus => self.snapshot_json().await,
             RpcRequest::GetSettings => {
-                let settings = self.status.read().await.settings.clone();
-                Ok(serde_json::to_value(settings).unwrap())
+                let settings = self.persisted.read().await.settings.clone();
+                to_json(&settings)
             }
             RpcRequest::SetSettings { settings } => {
-                let mut st = self.status.write().await;
-                let prev_override = st.settings.country_override.clone();
-                st.settings = settings;
-                if prev_override != st.settings.country_override {
-                    let effective = st
-                        .settings
-                        .country_override
-                        .as_deref()
-                        .unwrap_or(&st.network.country_code)
-                        .to_string();
-                    let (_, rebuilt) = Self::build_services_map(&effective);
-                    st.services = rebuilt;
+                if let Some(c) = &settings.country_override {
+                    if c.len() != 2 || !c.chars().all(|ch| ch.is_ascii_uppercase()) {
+                        return Err(RpcError::new(ErrorCode::InvalidArgument, None));
+                    }
                 }
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                if !matches!(settings.language.as_str(), "auto" | "ru" | "en")
+                    || !matches!(settings.update_mode.as_str(), "auto" | "notify")
+                {
+                    return Err(RpcError::new(ErrorCode::InvalidArgument, None));
+                }
+                self.persisted.write().await.settings = settings;
+                self.commit().await
             }
             RpcRequest::SetBypass { on } => {
-                self.log_redacted("info", &format!("setBypass({})", on)).await;
-                let mut st = self.status.write().await;
-                st.bypass_on = on;
-                if on {
-                    st.first_run = false;
-                    st.game_pause_active = None;
+                self.log_redacted("info", &format!("setBypass({on})")).await;
+                {
+                    let mut p = self.persisted.write().await;
+                    p.bypass_on = on;
                 }
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                if on {
+                    // Manual "on" overrides the game pause until that anti-cheat exits.
+                    let paused_by = self.status.write().await.game_pause_active.take();
+                    if paused_by.is_some() {
+                        self.engine.set_game_override(paused_by);
+                    }
+                    // Re-check files (antivirus may have restored or removed them since start).
+                    if self.engine.live && !self.engine.refresh_missing(self).await {
+                        self.persisted.write().await.bypass_on = false;
+                        return Err(RpcError::new(ErrorCode::BinaryIntegrityFailed, None));
+                    }
+                }
+                self.commit().await
             }
             RpcRequest::SetVpn { on } => {
-                self.log_redacted("info", &format!("setVpn({})", on)).await;
-                let mut st = self.status.write().await;
-                if on && !st.vpn_configured {
-                    return Err(RpcError::new(ErrorCode::VpnParseError, None));
+                self.log_redacted("info", &format!("setVpn({on})")).await;
+                {
+                    let mut p = self.persisted.write().await;
+                    if on && p.vpn_servers.is_empty() {
+                        return Err(RpcError::new(ErrorCode::VpnParseError, None));
+                    }
+                    p.vpn_on = on;
                 }
-                st.vpn_on = on;
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.commit().await
             }
             RpcRequest::AddCustomDomain { domain } => {
                 let normalized = validate_custom_domain(&domain)
                     .map_err(|_| RpcError::new(ErrorCode::InvalidDomain, None))?;
-                let mut st = self.status.write().await;
-                if !st.custom_domains.iter().any(|d| d.domain == normalized) {
-                    st.custom_domains.push(CustomDomainEntry {
-                        domain: normalized,
-                        route: ServiceRoute::Bypass,
-                        enabled: true,
-                        state: ServiceState::Waiting,
-                        strategy_id: None,
-                    });
+                {
+                    let mut p = self.persisted.write().await;
+                    if p.custom_domains.len() >= 200 {
+                        return Err(RpcError::new(ErrorCode::InvalidArgument, None));
+                    }
+                    if !p.custom_domains.iter().any(|d| d.domain == normalized) {
+                        p.custom_domains.push(CustomDomainEntry {
+                            domain: normalized,
+                            route: ServiceRoute::Bypass,
+                            enabled: true,
+                            state: ServiceState::Waiting,
+                            strategy_id: None,
+                        });
+                    }
                 }
-                let snap = st.clone();
-                drop(st);
                 self.log_redacted("info", "Added custom domain (redacted)").await;
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.commit().await
             }
             RpcRequest::RemoveCustomDomain { domain } => {
                 let normalized = validate_custom_domain(&domain)
                     .map_err(|_| RpcError::new(ErrorCode::InvalidDomain, None))?;
-                let mut st = self.status.write().await;
-                st.custom_domains.retain(|d| d.domain != normalized);
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                {
+                    let mut p = self.persisted.write().await;
+                    p.custom_domains.retain(|d| d.domain != normalized);
+                    for rec in p.profiles.values_mut() {
+                        rec.custom_results.remove(&normalized);
+                    }
+                }
+                self.commit().await
             }
             RpcRequest::SetServiceRoute { service_id, route } => {
-                let mut st = self.status.write().await;
-                if let Some(svc) = st.services.get_mut(&service_id) {
-                    svc.route = route;
+                if let Some(domain) = service_id.strip_prefix("domain:") {
+                    let mut p = self.persisted.write().await;
+                    if let Some(d) = p.custom_domains.iter_mut().find(|d| d.domain == domain) {
+                        d.route = route;
+                    } else {
+                        return Err(RpcError::new(ErrorCode::InvalidArgument, None));
+                    }
+                } else {
+                    self.known_service(&service_id)?;
+                    self.persisted.write().await.prefs.routes.insert(service_id, route);
                 }
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.commit().await
             }
             RpcRequest::SetServiceEnabled {
                 service_id,
                 enabled,
             } => {
-                let mut st = self.status.write().await;
-                if let Some(svc) = st.services.get_mut(&service_id) {
-                    svc.enabled = enabled;
-                    svc.state = if enabled {
-                        ServiceState::Ok
+                if let Some(domain) = service_id.strip_prefix("domain:") {
+                    let mut p = self.persisted.write().await;
+                    if let Some(d) = p.custom_domains.iter_mut().find(|d| d.domain == domain) {
+                        d.enabled = enabled;
                     } else {
-                        ServiceState::Disabled
-                    };
+                        return Err(RpcError::new(ErrorCode::InvalidArgument, None));
+                    }
+                } else {
+                    self.known_service(&service_id)?;
+                    self.persisted.write().await.prefs.enabled.insert(service_id, enabled);
                 }
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.commit().await
             }
             RpcRequest::SetServicePinned { service_id, pinned } => {
-                let mut st = self.status.write().await;
-                if let Some(svc) = st.services.get_mut(&service_id) {
-                    svc.pinned = pinned;
-                }
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.known_service(&service_id)?;
+                self.persisted.write().await.prefs.pinned.insert(service_id, pinned);
+                self.commit().await
             }
             RpcRequest::SetDnsMode { mode } => {
-                let mut st = self.status.write().await;
-                st.settings.dns_mode = mode;
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.persisted.write().await.settings.dns_mode = mode;
+                self.commit().await
             }
             RpcRequest::SetVpnScope { scope, ru_direct } => {
-                let mut st = self.status.write().await;
-                st.settings.vpn_scope = scope;
-                st.settings.vpn_ru_direct = ru_direct;
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                {
+                    let mut p = self.persisted.write().await;
+                    p.settings.vpn_scope = scope;
+                    p.settings.vpn_ru_direct = ru_direct;
+                }
+                self.commit().await
             }
             RpcRequest::StartScan {
                 scope,
@@ -322,152 +488,45 @@ impl ServiceStateStore {
                         return Err(RpcError::new(ErrorCode::ConflictDetected, None));
                     }
                 }
-                self.scan_cancel.store(false, Ordering::SeqCst);
-                let target_ids: Vec<String> = {
-                    let mut st = self.status.write().await;
-                    st.scanning = true;
-                    st.first_run = false;
-                    let ids: Vec<String> = match scope {
-                        ScanScope::Single => service_id.into_iter().collect(),
-                        ScanScope::Fast => st
-                            .services
-                            .values()
-                            .filter(|s| s.pinned || s.enabled)
-                            .map(|s| s.id.clone())
-                            .collect(),
-                        ScanScope::Full => st.services.keys().cloned().collect(),
-                    };
-                    if ids.is_empty() {
-                        vec!["steam".to_string()]
-                    } else {
-                        ids
+                if self.engine.live && !self.engine.refresh_missing(self).await {
+                    return Err(RpcError::new(ErrorCode::BinaryIntegrityFailed, None));
+                }
+                if let (ScanScope::Single, Some(id)) = (scope, service_id.as_deref()) {
+                    if !id.starts_with("domain:") {
+                        self.known_service(id)?;
                     }
-                };
-                let snap = self.status.read().await.clone();
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-
+                }
+                if !self.engine.live {
+                    return Err(RpcError::new(ErrorCode::ServiceUnavailable, None));
+                }
+                if !self.begin_scan().await {
+                    return self.snapshot_json().await;
+                }
+                self.broadcast_status().await;
                 let store = Arc::clone(self);
-                let cancel = Arc::clone(&self.scan_cancel);
                 tokio::spawn(async move {
-                    let started = std::time::Instant::now();
-                    let total = target_ids.len().max(1);
-                    let mut states: BTreeMap<String, ServiceState> = target_ids
-                        .iter()
-                        .map(|id| (id.clone(), ServiceState::Waiting))
-                        .collect();
-                    let mut working_count = 0usize;
-                    let mut vpn_only_ids = Vec::new();
-                    let per_svc_est = if depth == ScanDepth::Deep { 20u32 } else { 6u32 };
-
-                    for (idx, svc_id) in target_ids.iter().enumerate() {
-                        if cancel.load(Ordering::SeqCst) {
-                            store.log_redacted("info", "Scan cancelled by user").await;
-                            let mut st = store.status.write().await;
-                            st.scanning = false;
-                            let s = st.clone();
-                            drop(st);
-                            let _ = store.events.send(ServiceEvent::StatusChanged(s));
-                            return;
-                        }
-                        states.insert(svc_id.clone(), ServiceState::Scanning);
-                        let pct = (((idx * 100) / total).min(99)) as u8;
-                        let eta = ((total - idx) as u32) * per_svc_est;
-                        let _ = store.events.send(ServiceEvent::ScanProgress {
-                            percent: pct,
-                            done: idx,
-                            total,
-                            eta_seconds: eta,
-                            current_service_id: Some(svc_id.clone()),
-                            found_working_count: working_count,
-                            service_states: states.clone(),
-                        });
-
-                        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-
-                        let next_state = {
-                            let st = store.status.read().await;
-                            match st.services.get(svc_id) {
-                                Some(s) if s.route == ServiceRoute::Vpn => {
-                                    vpn_only_ids.push(svc_id.clone());
-                                    ServiceState::NeedVpn
-                                }
-                                _ => {
-                                    working_count += 1;
-                                    ServiceState::Ok
-                                }
-                            }
-                        };
-                        states.insert(svc_id.clone(), next_state);
-                    }
-
-                    let duration = started.elapsed().as_secs().max(1) as u32;
-                    let final_snap = {
-                        let mut st = store.status.write().await;
-                        st.scanning = false;
-                        st.network.last_scan_at = Some(Utc::now());
-                        st.network.is_new_network = false;
-                        for (id, svc_state) in &states {
-                            if let Some(entry) = st.services.get_mut(id) {
-                                entry.state = *svc_state;
-                                entry.last_checked = Some(Utc::now());
-                                if *svc_state == ServiceState::Ok && entry.strategy_id.is_none() {
-                                    entry.strategy_id = Some("tls-t0-multisplit-midsld".into());
-                                }
-                            }
-                        }
-                        st.clone()
-                    };
-                    let _ = store.events.send(ServiceEvent::ScanProgress {
-                        percent: 100,
-                        done: total,
-                        total,
-                        eta_seconds: 0,
-                        current_service_id: None,
-                        found_working_count: working_count,
-                        service_states: states,
-                    });
-                    let _ = store.events.send(ServiceEvent::ScanCompleted {
-                        working_count,
-                        total_count: total,
-                        vpn_only_ids,
-                        duration_seconds: duration,
-                    });
-                    let _ = store.events.send(ServiceEvent::StatusChanged(final_snap));
+                    let engine = Arc::clone(&store.engine);
+                    engine.run_scan(&store, scope, depth, service_id).await;
                 });
-
-                Ok(serde_json::to_value(snap).unwrap())
+                self.snapshot_json().await
             }
             RpcRequest::CancelScan => {
                 self.scan_cancel.store(true, Ordering::SeqCst);
-                let mut st = self.status.write().await;
-                st.scanning = false;
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.snapshot_json().await
             }
             RpcRequest::ImportVpn { link_or_url } => {
                 // Never log raw link_or_url!
-                let unwrapped = unwrap_deep_link(&link_or_url).map_err(|e| match e {
-                    VpnParseError::EncryptedHappFormat => {
-                        RpcError::new(ErrorCode::VpnHappEncrypted, None)
-                    }
-                    _ => RpcError::new(ErrorCode::VpnParseError, None),
-                })?;
-
+                let unwrapped = unwrap_deep_link(&link_or_url).map_err(|e| RpcError::new(vpn_error_code(&e), None))?;
                 let mut vault = self.load_vpn_vault().await.unwrap_or_default();
                 let mut sub_info = None;
-
                 if unwrapped.starts_with("http://") || unwrapped.starts_with("https://") {
-                    let client = reqwest::Client::new();
+                    let client = reqwest::Client::builder()
+                        .timeout(std::time::Duration::from_secs(20))
+                        .build()
+                        .unwrap_or_default();
                     let parsed = fetch_subscription_with_ua_rotation(&client, &unwrapped)
                         .await
-                        .map_err(|e| match e {
-                            VpnParseError::EncryptedHappFormat => {
-                                RpcError::new(ErrorCode::VpnHappEncrypted, None)
-                            }
-                            _ => RpcError::new(ErrorCode::VpnParseError, None),
-                        })?;
+                        .map_err(|e| RpcError::new(vpn_error_code(&e), None))?;
                     vault.subscription_url = Some(unwrapped.clone());
                     vault.servers = parsed.servers;
                     let fallback = url::Url::parse(&unwrapped)
@@ -476,48 +535,19 @@ impl ServiceStateStore {
                         .unwrap_or_else(|| "Subscription".into());
                     sub_info = Some(parsed.meta.to_info("primary", &fallback));
                 } else if let Ok(single) = parse_vpn_uri(&unwrapped) {
+                    // A server sing-box would refuse must not break the whole VPN config.
+                    let single = normalize_server(single);
+                    check_singbox_compat(&single)
+                        .map_err(|e| RpcError::new(vpn_error_code(&e), None))?;
                     if !vault.servers.iter().any(|s| s.id == single.id) {
                         vault.servers.push(single);
                     }
                 } else {
-                    let batch = parse_subscription_body(&unwrapped).map_err(|e| match e {
-                        VpnParseError::EncryptedHappFormat => {
-                            RpcError::new(ErrorCode::VpnHappEncrypted, None)
-                        }
-                        _ => RpcError::new(ErrorCode::VpnParseError, None),
-                    })?;
+                    let batch = parse_subscription_body(&unwrapped)
+                        .map_err(|e| RpcError::new(vpn_error_code(&e), None))?;
                     vault.servers = batch;
                 }
-
-                if vault.servers.is_empty() {
-                    return Err(RpcError::new(ErrorCode::VpnParseError, None));
-                }
-
-                self.save_vpn_vault(&vault).await?;
-
-                let summaries = vault
-                    .servers
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| s.to_summary(i == 0, None))
-                    .collect();
-
-                let snap = {
-                    let mut st = self.status.write().await;
-                    st.vpn_configured = true;
-                    st.vpn_servers = summaries;
-                    if let Some(si) = sub_info {
-                        st.subscription = Some(si);
-                    }
-                    st.clone()
-                };
-                self.log_redacted(
-                    "info",
-                    &format!("Imported {} VPN server(s) into DPAPI vault", snap.vpn_servers.len()),
-                )
-                .await;
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.apply_vault(vault, sub_info).await
             }
             RpcRequest::RefreshSubscription { id } => {
                 let mut vault = self
@@ -528,87 +558,90 @@ impl ServiceStateStore {
                     .subscription_url
                     .clone()
                     .ok_or_else(|| RpcError::new(ErrorCode::VpnParseError, None))?;
-                let client = reqwest::Client::new();
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(20))
+                    .build()
+                    .unwrap_or_default();
                 let parsed = fetch_subscription_with_ua_rotation(&client, &sub_url)
                     .await
-                    .map_err(|_| RpcError::new(ErrorCode::VpnParseError, None))?;
+                    .map_err(|e| RpcError::new(vpn_error_code(&e), None))?;
                 vault.servers = parsed.servers;
-                self.save_vpn_vault(&vault).await?;
-
                 let fallback = url::Url::parse(&sub_url)
                     .ok()
                     .and_then(|u| u.host_str().map(String::from))
                     .unwrap_or_else(|| "Subscription".into());
                 let sub_info = parsed.meta.to_info(&id, &fallback);
-                let summaries = vault
-                    .servers
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| s.to_summary(i == 0, None))
-                    .collect();
-
-                let snap = {
-                    let mut st = self.status.write().await;
-                    st.vpn_servers = summaries;
-                    st.subscription = Some(sub_info);
-                    st.clone()
-                };
                 self.log_redacted("info", "Subscription refreshed").await;
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.apply_vault(vault, Some(sub_info)).await
             }
             RpcRequest::SelectServer { id } => {
-                let mut st = self.status.write().await;
-                if id == "auto" {
-                    st.settings.vpn_auto_fastest = true;
-                    for (idx, s) in st.vpn_servers.iter_mut().enumerate() {
-                        s.selected = idx == 0;
-                    }
-                } else {
-                    st.settings.vpn_auto_fastest = false;
-                    for s in &mut st.vpn_servers {
-                        s.selected = s.id == id;
+                {
+                    let mut p = self.persisted.write().await;
+                    if id == "auto" {
+                        p.settings.vpn_auto_fastest = true;
+                    } else {
+                        if !p.vpn_servers.iter().any(|s| s.id == id) {
+                            return Err(RpcError::new(ErrorCode::InvalidArgument, None));
+                        }
+                        p.settings.vpn_auto_fastest = false;
+                        for s in &mut p.vpn_servers {
+                            s.selected = s.id == id;
+                        }
                     }
                 }
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                self.commit().await
             }
             RpcRequest::ExportDiagnostics => {
                 let ts = Utc::now().format("%Y%m%d-%H%M%S");
-                let out_path = std::env::temp_dir().join(format!("reopen-diagnostics-{ts}.zip"));
+                let dir = if self.engine.live {
+                    self.engine.paths.diagnostics_dir()
+                } else {
+                    std::env::temp_dir()
+                };
+                let _ = std::fs::create_dir_all(&dir);
+                let out_path = dir.join(format!("reopen-diagnostics-{ts}.zip"));
                 let st = self.status.read().await.clone();
-                let logs = self.logs.read().await.clone();
+                let mut logs = self.logs.read().await.clone();
+                logs.push(format!("[engine] {}", self.engine.running_summary().await));
+                logs.extend(self.engine.snapshot_tail().await);
                 export_diagnostics_zip(&out_path, &st, &logs)
                     .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
+                let bytes = std::fs::read(&out_path)
+                    .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
+                let _ = std::fs::remove_file(&out_path);
                 self.log_redacted("info", "Diagnostics archive exported").await;
-                Ok(serde_json::Value::String(
-                    out_path.to_string_lossy().to_string(),
-                ))
+                use base64::Engine as _;
+                Ok(serde_json::json!({
+                    "file_name": format!("reopen-diagnostics-{ts}.zip"),
+                    "zip_base64": base64::engine::general_purpose::STANDARD.encode(bytes),
+                }))
             }
             RpcRequest::ResetAll { keep_vpn } => {
                 self.log_redacted("info", "Resetting all Reopen settings").await;
-                let mut st = self.status.write().await;
-                st.bypass_on = false;
-                st.vpn_on = false;
-                st.scanning = false;
-                st.custom_domains.clear();
-                st.settings = AppSettings::default();
-                if !keep_vpn {
-                    st.vpn_configured = false;
-                    st.vpn_servers.clear();
-                    st.subscription = None;
-                    drop(st);
-                    *self.encrypted_vpn_vault.write().await = None;
-                    let snap = self.status.read().await.clone();
-                    let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                    return Ok(serde_json::to_value(snap).unwrap());
+                self.scan_cancel.store(true, Ordering::SeqCst);
+                {
+                    let mut p = self.persisted.write().await;
+                    let profile = p.current_profile.clone();
+                    let country = p.profile().map(|r| (r.country_code.clone(), r.isp.clone(), r.asn));
+                    let servers = std::mem::take(&mut p.vpn_servers);
+                    let sub = p.subscription.take();
+                    *p = PersistedState::default();
+                    p.current_profile = profile;
+                    if let Some((cc, isp, asn)) = country {
+                        let rec = p.profile_mut();
+                        rec.country_code = cc;
+                        rec.isp = isp;
+                        rec.asn = asn;
+                    }
+                    if keep_vpn {
+                        p.vpn_servers = servers;
+                        p.subscription = sub;
+                    }
                 }
-                let snap = st.clone();
-                drop(st);
-                let _ = self.events.send(ServiceEvent::StatusChanged(snap.clone()));
-                Ok(serde_json::to_value(snap).unwrap())
+                if !keep_vpn {
+                    self.clear_vpn_vault().await;
+                }
+                self.commit().await
             }
             RpcRequest::SubscribeEvents => Ok(serde_json::json!({"subscribed": true})),
         }
@@ -664,7 +697,15 @@ where
 
                 if subscribe {
                     let mut rx = store.events.subscribe();
-                    while let Ok(evt) = rx.recv().await {
+                    loop {
+                        let evt = match rx.recv().await {
+                            Ok(evt) => evt,
+                            // Slow client: skip the backlog and send the current state instead.
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                ServiceEvent::StatusChanged(store.status.read().await.clone())
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        };
                         if let Ok(s) = serde_json::to_string(&evt) {
                             if write_half.write_all(format!("{s}\n").as_bytes()).await.is_err() {
                                 break;
@@ -703,12 +744,31 @@ pub async fn run_named_pipe_server(
     let mut first = true;
     info!("Listening on protected named pipe {}", pipe_name);
 
+    // A failed create/connect (client gone before we accepted, too many instances, the name
+    // briefly taken) must never stop the service: log, back off a little, keep listening.
+    let mut failures: u32 = 0;
     loop {
         let mut opts = ServerOptions::new();
         opts.first_pipe_instance(first);
-        first = false;
-        let server = unsafe { opts.create_with_security_attributes_raw(pipe_name, &mut sa as *mut _ as *mut _) }?;
-        server.connect().await?;
+        let server = match unsafe {
+            opts.create_with_security_attributes_raw(pipe_name, &mut sa as *mut _ as *mut _)
+        } {
+            Ok(s) => {
+                first = false;
+                s
+            }
+            Err(e) => {
+                failures += 1;
+                tracing::warn!("pipe create failed ({failures}): {e}");
+                tokio::time::sleep(std::time::Duration::from_millis((200 * failures as u64).min(5_000))).await;
+                continue;
+            }
+        };
+        if let Err(e) = server.connect().await {
+            tracing::debug!("pipe connect failed: {e}");
+            continue;
+        }
+        failures = 0;
         let st = Arc::clone(&store);
         tokio::spawn(async move {
             handle_stream(server, st).await;
@@ -799,38 +859,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn start_scan_streams_progress_and_completion_events() {
+    async fn scan_is_refused_without_live_engine_and_unknown_services_rejected() {
         let store = ServiceStateStore::new();
-        let mut rx = store.events.subscribe();
         let resp = store
             .handle_request(RpcEnvelope {
                 id: 10,
                 request: RpcRequest::StartScan {
                     scope: ScanScope::Fast,
-                    depth: ScanDepth::Fast,
+                    depth: reopen_ipc::ScanDepth::Fast,
                     service_id: None,
                     ignore_conflicts: true,
                 },
             })
             .await;
-        assert!(resp.error.is_none());
+        assert_eq!(resp.error.unwrap().code, ErrorCode::ServiceUnavailable);
+        let resp = store
+            .handle_request(RpcEnvelope {
+                id: 11,
+                request: RpcRequest::SetServicePinned {
+                    service_id: "../../evil".into(),
+                    pinned: true,
+                },
+            })
+            .await;
+        assert_eq!(resp.error.unwrap().code, ErrorCode::InvalidArgument);
+    }
 
-        let mut saw_progress = false;
-        let mut saw_completed = false;
-        for _ in 0..16 {
-            match tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await {
-                Ok(Ok(ServiceEvent::ScanProgress { .. })) => saw_progress = true,
-                Ok(Ok(ServiceEvent::ScanCompleted { working_count, .. })) => {
-                    assert!(working_count >= 1);
-                    saw_completed = true;
-                    break;
-                }
-                Ok(Ok(_)) => {}
-                _ => break,
-            }
-        }
-        assert!(saw_progress, "expected ScanProgress event");
-        assert!(saw_completed, "expected ScanCompleted event");
+    #[tokio::test]
+    async fn user_choices_survive_view_rebuild_and_country_switch() {
+        let store = ServiceStateStore::new();
+        let _ = store
+            .handle_request(RpcEnvelope {
+                id: 1,
+                request: RpcRequest::SetServicePinned {
+                    service_id: "steam".into(),
+                    pinned: false,
+                },
+            })
+            .await;
+        let mut settings = store.persisted.read().await.settings.clone();
+        settings.country_override = Some("VN".into());
+        let resp = store
+            .handle_request(RpcEnvelope {
+                id: 2,
+                request: RpcRequest::SetSettings { settings },
+            })
+            .await;
+        let st: SystemStatus = serde_json::from_value(resp.result.unwrap()).unwrap();
+        assert!(!st.services["steam"].pinned);
+        assert!(st.services["steam"].enabled);
+        // Bypass toggle is persisted in the view
+        let resp = store
+            .handle_request(RpcEnvelope { id: 3, request: RpcRequest::SetBypass { on: true } })
+            .await;
+        let st: SystemStatus = serde_json::from_value(resp.result.unwrap()).unwrap();
+        assert!(st.bypass_on);
     }
 
     #[tokio::test]
@@ -838,7 +921,7 @@ mod tests {
         let store = ServiceStateStore::new();
         let secret_uuid = "99999999-8888-7777-6666-555555555555";
         let uri = format!(
-            "vless://{secret_uuid}@nl-edge.example.com:443?security=reality&pbk=SECRET_PBK_VALUE&sid=ab12&flow=xtls-rprx-vision#NL%20Amsterdam"
+            "vless://{secret_uuid}@nl-edge.example.com:443?security=reality&pbk=SECRETpbkVALUE0123456789abcdefghijklmnopqrs&sid=ab12&flow=xtls-rprx-vision#NL%20Amsterdam"
         );
         let resp = store
             .handle_request(RpcEnvelope {
@@ -856,10 +939,10 @@ mod tests {
         // Ensure secrets never appear in SystemStatus JSON or logs
         let status_json = serde_json::to_string(&st).unwrap();
         assert!(!status_json.contains(secret_uuid));
-        assert!(!status_json.contains("SECRET_PBK_VALUE"));
+        assert!(!status_json.contains("SECRETpbkVALUE"));
         let logs = store.logs.read().await.join("\n");
         assert!(!logs.contains(secret_uuid));
-        assert!(!logs.contains("SECRET_PBK_VALUE"));
+        assert!(!logs.contains("SECRETpbkVALUE"));
 
         // Vault must decrypt back via DPAPI
         let vault = store.load_vpn_vault().await.unwrap();

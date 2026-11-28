@@ -53,7 +53,8 @@
     "archive_bytes": 33179971,
     "archive_sha256": "c298c9c295d320ac838aa284a36121cd6f1450feb6768b56fa4ed59f0d24517b",
     "binary_rel_path": "sing-box/sing-box.exe",
-    "binary_sha256_note": "Computed and pinned upon extraction by resources/fetch.ps1 (archive SHA256 verified before extraction)"
+    "binary_sha256": "fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419",
+    "binary_sha256_note": "SHA-256 of sing-box.exe from the verified archive; ReopenService checks it before every start"
   },
   "rule_sets": [
     {

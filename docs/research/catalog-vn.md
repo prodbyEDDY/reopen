@@ -3,7 +3,138 @@
 > **Проект:** Reopen (`catalogs/services.json`, регион `VN`)  
 > **Дата исследования:** 2026-11-28  
 > **Статус:** Проверено по живым данным OONI Explorer API (`probe_cc=VN`, 2026-05-28 — 2026-11-29, >1,68 млн измерений по 4 крупнейшим ISP Вьетнама: FPT AS18403, Viettel AS7552, VNPT AS45899, MobiFone AS131429), живой стендовой диагностике на сети VNPT (`AS45899`, Кханьхоа, Вьетнам — сравнение DNS провайдера `203.162.4.190` vs `1.1.1.1`, проверка TCP + TLS с настоящим и нейтральным SNI `example.com`, HTTP-проверка геоблоков с вьетнамского IP), отчётам Sinar Project iMAP, Freedom House, публикациям регуляторов (MIC / ABEI / Cục Viễn thông / MPS A05), локальных СМИ (VnExpress, Tuổi Trẻ, VOV, SGGP, Techz) и сообществ (`r/VietNam`, `voz.vn`, `vnav.vn`).  
+> **Живой аудит 2026-11-28 (VNPT AS45899):** состав и эндпоинты перепроверены вживую — см. **раздел 0** (итог: 54 сервиса = 38 обходных + 16 только через VPN; удалены `dlive`, VN-регион `playstation`/`nintendo`; добавлены `the-diplomat`, `baocalitoday`, `vn-diaspora-media`). Раздел 0 имеет приоритет над разделами 1–7.  
 > **Честный подтверждённый объём каталога:** **54** подтверждённых сервиса (**36** обходных `vpnOnly: false` + **18** только через VPN `vpnOnly: true`; из них **15** закреплённых `pinRank` 1–15) + **23** группы проверенных гипотез (>70 отдельных сервисов), сознательно исключённых из активного списка (работают без обхода, разблокированы как Telegram, запущены во Вьетнаме в 2026 году как HBO Max и Crunchyroll, либо не являются сетевой блокировкой).
+
+---
+
+## 0. Живой аудит каталога 2026-11-28 (VNPT `AS45899`, Нячанг) — имеет приоритет над разделами 1–7
+
+> Разделы 1–7 ниже — исходное исследование. Там, где они расходятся с этим разделом (состав, `pinRank`, `testEndpoints`, домены), актуален этот раздел и `catalogs/services.json`.
+
+### 0.1 Условия и метод (только чтение, без изменения системных настроек)
+
+- Машина в сети **VNPT `AS45899`** (Кханьхоа), Cloudflare WARP отключён (`warp=off` в `1.1.1.1/cdn-cgi/trace`), `winws2` не запущен. Системный DNS уже был `1.1.1.1 / 8.8.8.8` (оставлен `STEAM_ON.cmd`), поэтому DNS провайдера опрашивался **напрямую** UDP-запросами к `203.162.4.190` (VNPT) и `192.168.1.1` (роутер → VNPT); эталон — DoH `https://1.1.1.1/dns-query` (JSON).
+- HTTPS: `curl.exe 8.22` (Schannel), таймаут 6 с, параллельно — (а) системный DNS, (б) `--resolve host:443:<IP из DoH>`, (в) `--resolve` на IP из DNS провайдера, (г) **контроль**: тот же IP, SNI `example.com` (`-k`).
+- **A/B по SNI:** собственный userspace-клиент TLS (Python `ssl.MemoryBIO`, без драйвера и прав администратора): один и тот же запрос с ClientHello **одним сегментом** и **разрезанным на 2–3 TCP-сегмента** (позиция 1 + середина SNI — аналог `multisplit:pos=1,midsld`). Таймаут без разреза + `200` с разрезом = строгое доказательство `dpi_sni`; заодно получены реальные статус и размер тела заблокированных хостов (лимит чтения 300 КБ).
+- Скрипты и сырые JSON-результаты лежали во временной папке сессии (не в репозитории).
+
+### 0.2 Ключевые технические выводы
+
+1. **DPI VNPT = тихий дроп ClientHello по SNI** (таймаут, без TCP RST). ClientHello с нейтральным SNI на тот же IP завершается за 30–120 мс. Разрез ClientHello на 2–3 TCP-сегмента обходит фильтр для **всех** проверенных хостов, кроме двух случаев:
+   - **Roblox:** фильтр срабатывает только на точные `roblox.com` и `www.roblox.com` (`apis.`, `create.`, даже `xyz.roblox.com` проходят), и его **не обходят** ни TCP-разрез (pos=1, midsld, по 2 байта, по 40 байт), ни разрез на 2 TLS-записи, ни TLS 1.2 — нужны fake/disorder-стратегии `winws2` (вживую не проверялось: требует WinDivert).
+   - **Tumblr (`www.tumblr.com`):** с разрезом рукопожатие проходит, но на **TLS 1.3** соединение закрывается сразу после запроса (0 байт); на **TLS 1.2** — `200`, 117 КБ. Гейт сканера «TLS 1.2 + 1.3 + Kyber» для Tumblr на простых split-стратегиях провалится.
+2. **DNS VNPT (`NXDOMAIN`)** — все домены Valve: `steampowered.com` (включая `api.`, `help.`, `checkout.`, `login.`), `steamcommunity.com`, `*.steamstatic.com`, `steamcontent.com`, `steamserver.net`, `steamusercontent.com`, `steam-chat.com`, `steamgames.com`, `s.team`, `steam.tv`, `steamdeck.com`, `valvesoftware.com`, `steam*-a.akamaihd.net`, `steampipe.akamaized.net`, `steambroadcast.akamaized.net`. Также: `www.bbc.com`/`bbc.com` (но **не** `bbc.co.uk`), `www.reddit.com` (но **не** `reddit.com` и `old.reddit.com`), `tumblr.com`, `change.org`, `rfa.org`, `www.rfi.fr` (`vi.rfi.fr` — нет), `voatiengviet.com`, `luatkhoa.com` (`luatkhoa.org` — нет), `thoibao.de`, `thoibao.com`, `vietnamthoibao.org`, `www.nguoi-viet.com`, `www.vietbao.com`, `doithoaionline.wordpress.com`, `www.epochtimes.com`, `www.viettan.org`.
+3. **Steam по SNI** режется на: `store.steampowered.com`, `steamcommunity.com`, `steamgames.com`, `s.team`, `steam.tv`, `steam-chat.com`, `www.steamdeck.com` (зависит от IP Akamai), `www.valvesoftware.com`, `steamcdn-a`/`steamstore-a`/`steamcommunity-a`/`steamuserimages-a`/`steamvideo-a.akamaihd.net`, `steampipe.akamaized.net`, `steambroadcast.akamaized.net`. **Только DNS** (TLS проходит): `api`/`help`/`partner`, `*.steamstatic.com`, `media.steampowered.com`, `cache*-*.steamcontent.com`, `*.cdn.steampipe.steamcontent.com`, `cmp*-hkg1.steamserver.net`, `images.steamusercontent.com`. По `IContentServerDirectoryService/GetServersForSteamPipe` клиент качает с `steampipe.akamaized.net` и `*.steamcontent.com` (HTTPS обязателен), CM — WebSocket `cmp*-hkg1.steamserver.net`.
+4. **Локальные CDN-узлы VNPT обходят DPI:** `www.voanews.com` и `dlive.tv` режутся по SNI только на зарубежных edge-IP (из DoH), а по IP из DNS провайдера (локальные Akamai `113.171.x.x` / CloudFront) открываются. Следствие: переключение на «Безопасный DNS» может **ухудшить** доступ к сайтам, у которых нет DNS-блока, — сканер должен перепроверять сервис после смены DNS.
+5. **Анти-бот защита искажает вердикты сканера** (`classify_probe`: `<128 КБ` ⇒ `Freeze`, `403` без гео-маркера тоже уходит в `Freeze`):
+   - Cloudflare «Just a moment…» (`403`, ~5 КБ) для не-браузерного TLS **независимо от UA**: `medium.com`, `the88project.org`, `www.amnesty.org`, `www.nguoi-viet.com`, `vietbao.com`, `www.danchimviet.info`, `vietnamthoibao.org`, `www.gamespot.com`, `saigonnhonews.com`, `vietbf.com`, `danluan.org`, `nhatbaovanhoa.com`; `baotiengdan.com` — `429`. Обход: брать исключённые из челленджа пути (`/sitemap*.xml`, `/feed/`).
+   - Automattic «Checking your browser…» (Luật Khoa, The Vietnamese, SBTN, блоги WordPress.com) и RFI (`403`, 641 Б) срабатывают **только на поддельный Chrome-UA** при не-Chrome TLS; с простым UA (`reopen-probe/1.0`) — `200`. Meta (`facebook.com`, `whatsapp.com`) на поддельный Chrome-UA отвечает `400`. Reddit без UA — `403 Blocked`, с любым UA — JS-челлендж 8 КБ. `www.linkedin.com/jobs/` — `429` для не-браузерного UA.
+   - Рекомендация: сканеру слать честный не-браузерный `User-Agent` (не пустой и не поддельный Chrome) и считать `403/429` с маркерами челленджа (`cf-mitigated`, «Just a moment», «Checking your browser») признаком «TLS прошёл, сервис достижим», а не `Freeze`.
+6. **Гео-блок по HTTP распознаётся не всегда:** Disney+/Hulu (`/welcome/unavailable`, маркер в первых 4 КБ есть) и Prime Video (`/servicerestricted`, маркера в теле нет) отдают `200` ≥128 КБ — текущий `classify_probe` проверяет гео-маркер только при `403/451`, поэтому вернёт `Ok`. DAZN, GeForce NOW (`/mall/`), Xbox Cloud Gaming отдают SPA-оболочку `200` — гео-ограничение срабатывает позже (API/стрим) и по HTTP не проверяется.
+7. **Ложноположительный кандидат:** `www.washingtonpost.com` у `curl` таймаутил, но A/B-тест показал `200` без разреза — **не блокируется**, в каталог не добавлен (OONI VN: 0/523).
+
+### 0.3 Изменения каталога VN по итогам аудита
+
+- **Удалено (3):** `dlive` — сервис закрыт (`dlive.tv` отдаёт «DLive Service Discontinued», `graphigo.prd.dlive.tv`/`live.prd.dlive.tv` без DNS); регион `VN` у `playstation` и `nintendo` — `store.playstation.com/en-us` и `www.nintendo.com/us/store/` открываются с IP VNPT (`200`, ≥300 КБ), ограничение — по стране аккаунта, VPN его не снимает (в `RU` оба остаются).
+- **Добавлено (3, подтверждено живым A/B-тестом):** `the-diplomat` (`thediplomat.com`, Cloudflare; OONI FPT 3/4), `baocalitoday` (Nhật báo Calitoday; OONI 05–11.2026 **252/508**: Viettel 91/147, FPT 87/99, VNPT 54/71), `vn-diaspora-media` (`dcvonline.net`, `chantroimoimedia.com`, `saigonnhonews.com`, `vietbf.com`, `vietcatholic.net`, `danluan.org`, `nhatbaovanhoa.com`). В `vn-independent-blogs` добавлен `boxitvn.blogspot.com` (Bauxite Việt Nam, SNI-блок подтверждён). `vietinfo.eu` не добавлен (самоподписанный сертификат), `viettan.org` — по политике исключений.
+- **Итог VN = 54** (`dpi_sni` 37, `dns` 1, `geo_block` 15, `ip_block` 1; обход 38 / только VPN 16).
+- **`pinRank` VN:** 1 `steam`, 2 `roblox`, 3 `reddit`, 4 `medium`, 5 `linkedin`, **6 `wattpad`** (был 9; массовая аудитория, SNI-блок подтверждён), **7 `bbc`** (был 6), **8 `tumblr`**, 9 `disney-plus`, 10 `prime-video`, 11–15 без изменений (`rfa`, `voa`, `rfi`, `luatkhoa`, `pastebin`).
+- **Steam:** домены `+steamgames.com, s.team, steam.tv, steamdeck.com, steampipe.akamaized.net, steamstore-a.akamaihd.net, steamcommunity-a.akamaihd.net, steamuserimages-a.akamaihd.net, steambroadcast.akamaized.net, steamvideo-a.akamaihd.net` (все — DNS `NXDOMAIN` + SNI-дроп на VNPT; `steampipe.akamaized.net` — основной CDN загрузок); `testEndpoints` → `store.steampowered.com/` (≥300 КБ), `steamcommunity.com/market/` (≥300 КБ; корень `steamcommunity.com/` — всего 46 КБ), `steamcdn-a.akamaihd.net/steam/apps/730/library_hero.jpg` (242 КБ; корень отдавал 45 Б), `shared.fastly.steamstatic.com/…/730/library_hero.jpg` (242 КБ, вместо `header.jpg` 34 КБ). То же в `infraGroups.steam`.
+- **Исправлены `testEndpoints`** (убраны корни CDN/API с `403/404/503`, страницы-заглушки гео-блока, всегда отдающие `200`, редиректы на логин и хосты вне блокировки): `roblox` (−`apis.roblox.com` 404), `reddit` (−`old.reddit.com` → логин, −`www.redditstatic.com` 404), `medium` (→ `/sitemap/sitemap.xml` 300 КБ; −`miro` 15 Б, −`cdn-client` 403), `linkedin` (→ `/legal/user-agreement` 180 КБ, `/legal/privacy-policy` 230 КБ; −`static.licdn.com` 404), `bbc` (−`ichef.bbci.co.uk` 10 Б), `wattpad` (→ `/stories/romance` 293 КБ; −`api` 404), `tumblr` (−`assets` 403), `change-org` (→ `/about`; −`assets` 403), `linktree` (−`api` 503), `minds` (−`cdn.minds.com`, не блокируется), `disney-plus`/`prime-video`/`peacock`/`espn-plus`/`tubi`/`pluto-tv`/`pandora` (−страницы `/unavailable`, `/servicerestricted`, `/denied`, `gdpr.tubi.tv`, `/intl/`, `/restricted`; −`global.edge.bamgrid.com` 404, −`m.media-amazon.com` 2 Б), `dazn` (−дубль), `geforce-now` (−`www.nvidia.com`, вне доменов сервиса), `rfa` (`www.rfa.org/` → `/english/`), `rfi` (−`vi.rfi.fr`, редирект), `luatkhoa` (`www.` → `luatkhoa.com/`), `the-vietnamese`, `sbtn`, `bpsos` (на канонический apex без редиректа), `amnesty` (→ `/en/feed/` 136 КБ, вне челленджа), `nguoi-viet` (→ `/sitemap_index.xml` 138 КБ), `thoibao` (−`thoibao.com`: JS-редирект 307), `vnhrnet` (→ `www.vietnamhumanrights.net`; `vnhrnet.org` редиректит на сайт лотереи «Togel SDY», `vietnamhumanrightsdefenders.net` — просроченный сертификат), `google-groups` (→ `/g/golang-nuts` 291 КБ без логина вместо редиректа на `accounts.google.com`), `pastebin` (`/faq` 28 КБ → `/doc_api` 76 КБ).
+- **Домены:** `rfa` −`rfagroup.org` (не существует, NXDOMAIN и в DoH); `vnhrnet` −`vnhrnet.org`, `www.vnhrnet.org` (угнан); `xbox-cloud-gaming` `gssv-play-prodxhome.xboxlive.com` (не существует) → `gssv-play-prod.xboxlive.com` (`xgpuweb.gssv-play-prod.xboxlive.com` резолвится); `reddit` +`redd.it`.
+
+### 0.4 Таблица живых результатов VN (VNPT, 2026-11-28)
+
+«DNS VNPT» — ответ `203.162.4.190` по хостам `testEndpoints`; «TLS без split» — ClientHello одним сегментом на IP из DoH; «split → ответ» — лучший endpoint при разрезанном ClientHello (UA `reopen-probe/1.0`). Во всех строках с «drop» контроль с нейтральным SNI на тот же IP проходил (кроме Fastly-IP, которые на чужой SNI не отвечают; для них доказательство — A/B-разрез).
+
+| `id` | `block` | pin | DNS VNPT | TLS без split | split → ответ (лучший endpoint) | вердикт |
+|---|---|---:|---|---|---|---|
+| `disney-plus` | `geo_block` | 9 | ok | ok | 200 / 127 КБ | гео подтверждено (/welcome/unavailable) |
+| `prime-video` | `geo_block` | 10 | ok | ok | 200 / 169 КБ | гео подтверждено (/servicerestricted) |
+| `linkedin` | `dpi_sni` | 5 | ok | drop (таймаут) | 200 / 230 КБ | подтверждено SNI |
+| `medium` | `dpi_sni` | 4 | ok | drop (таймаут) | 200 / 291 КБ | подтверждено SNI |
+| `wattpad` | `dpi_sni` | 6 | ok | drop (таймаут) | 200 / 293 КБ | подтверждено SNI |
+| `tidal` | `geo_block` |  | ok | ok | 403 / 0 КБ | гео подтверждено (403) |
+| `geforce-now` | `geo_block` |  | ok | ok | 200 / 68 КБ | гео не проверяемо по HTTP (SPA /mall/) |
+| `bbc` | `dpi_sni` | 7 | NXDOMAIN/ok | drop (таймаут) | 200 / 304 КБ | подтверждено DNS(bbc.com)+SNI |
+| `tor-project` | `ip_block` |  | ok | ok | 200 / 47 КБ | сайт открыт; блок — bootstrap сети Tor (OONI), HTTP не проверяет |
+| `pastebin` | `dpi_sni` | 15 | ok | drop (таймаут) | 200 / 76 КБ | подтверждено SNI |
+| `steam` | `dpi_sni` | 1 | NXDOMAIN | drop (таймаут)/ok | 200 / 299 КБ | подтверждено DNS+SNI |
+| `roblox` | `dpi_sni` | 2 | ok | drop (таймаут) | таймаут (не обходится) | подтверждено SNI (точное совпадение roblox.com/www; split не помогает) |
+| `gamespot` | `dpi_sni` |  | ok | ok | 403 / 5 КБ | на VNPT не блокируется (FPT по OONI); CF-челлендж 403 |
+| `xbox-cloud-gaming` | `geo_block` |  | ok | ok | 200 / 240 КБ | гео не проверяемо по HTTP (оболочка 200) |
+| `reddit` | `dns` | 3 | NXDOMAIN | ok | 200 / 8 КБ | подтверждено DNS (только www.reddit.com), TLS не режется |
+| `tumblr` | `dpi_sni` | 8 | NXDOMAIN | drop (таймаут) | 200 / 117 КБ (только TLS 1.2) | подтверждено DNS+SNI (split работает только на TLS 1.2) |
+| `change-org` | `dpi_sni` |  | NXDOMAIN | drop (таймаут) | 200 / 267 КБ | подтверждено DNS+SNI |
+| `linktree` | `dpi_sni` |  | ok | ok | 200 / 294 КБ | на VNPT не блокируется (FPT по OONI) |
+| `minds` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 296 КБ | подтверждено SNI |
+| `vn-independent-blogs` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 299 КБ | подтверждено SNI (doithoaionline — DNS) |
+| `hulu` | `geo_block` |  | ok | ok | 200 / 127 КБ | гео подтверждено (редирект Disney+ unavailable) |
+| `paramount-plus` | `geo_block` |  | ok | ok | 406 / 0 КБ | гео подтверждено (406) |
+| `peacock` | `geo_block` |  | ok | ok | 403 / 0 КБ | гео подтверждено (/unavailable или 403) |
+| `espn-plus` | `geo_block` |  | ok | ok | 403 / 0 КБ | гео подтверждено (403 /denied) |
+| `dazn` | `geo_block` |  | ok | ok | 200 / 297 КБ | гео не проверяемо по HTTP (SPA 200) |
+| `bbc-iplayer` | `geo_block` |  | ok | drop (таймаут) | 200 / 298 КБ | SNI подтверждён; гео UK-only (на уровне плеера) |
+| `tubi` | `geo_block` |  | ok | ok | 200 / 2 КБ | гео подтверждено (gdpr.tubi.tv) |
+| `pluto-tv` | `geo_block` |  | ok | ok | 200 / 9 КБ | гео подтверждено (/intl/) |
+| `qobuz` | `geo_block` |  | ok | ok | 200 / 6 КБ | гео подтверждено (403) |
+| `pandora` | `geo_block` |  | ok | ok | 200 / 17 КБ | гео подтверждено (/restricted) |
+| `rfa` | `dpi_sni` | 11 | NXDOMAIN | drop (таймаут) | 200 / 184 КБ | подтверждено DNS+SNI |
+| `voa` | `dpi_sni` | 12 | NXDOMAIN/ok | drop (таймаут) | 200 / 75 КБ | подтверждено DNS+SNI (voanews — только на зарубежных edge) |
+| `rfi` | `dpi_sni` | 13 | NXDOMAIN | drop (таймаут) | 200 / 297 КБ | подтверждено DNS+SNI |
+| `luatkhoa` | `dpi_sni` | 14 | NXDOMAIN/ok | drop (таймаут) | 200 / 302 КБ | подтверждено DNS+SNI |
+| `the-vietnamese` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 201 КБ | подтверждено SNI |
+| `the88project` | `dpi_sni` |  | ok | drop (таймаут) | 403 / 5 КБ | подтверждено SNI; CF-челлендж |
+| `amnesty` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 136 КБ | подтверждено SNI |
+| `freedom-house` | `dpi_sni` |  | ok | ok | 200 / 113 КБ | на VNPT не блокируется (Viettel по OONI) |
+| `thoibao` | `dpi_sni` |  | NXDOMAIN | drop (таймаут) | 200 / 193 КБ | подтверждено DNS+SNI |
+| `vietnam-thoibao` | `dpi_sni` |  | NXDOMAIN | drop (таймаут) | 403 / 5 КБ | подтверждено DNS+SNI; CF-челлендж |
+| `sbtn` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 142 КБ | подтверждено SNI |
+| `nguoi-viet` | `dpi_sni` |  | NXDOMAIN | drop (таймаут) | 200 / 138 КБ | подтверждено DNS+SNI |
+| `vietbao` | `dpi_sni` |  | ok | drop (таймаут) | 403 / 5 КБ | подтверждено DNS(www)+SNI; CF-челлендж |
+| `baotiengdan` | `dpi_sni` |  | ok | drop (таймаут) | 429 / 128 КБ | подтверждено SNI; анти-бот 429 |
+| `danchimviet` | `dpi_sni` |  | ok | drop (таймаут) | 403 / 5 КБ | подтверждено SNI; CF-челлендж |
+| `bpsos` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 20 КБ | подтверждено SNI |
+| `vnhrnet` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 77 КБ | подтверждено SNI (vnhrnet.org угнан спамом — убран) |
+| `haaretz` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 298 КБ | подтверждено SNI |
+| `taz-de` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 293 КБ | подтверждено SNI |
+| `the-diplomat` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 114 КБ | НОВЫЙ: подтверждено SNI |
+| `baocalitoday` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 295 КБ | НОВЫЙ: подтверждено SNI (OONI 252/508) |
+| `vn-diaspora-media` | `dpi_sni` |  | ok | drop (таймаут) | 200 / 254 КБ | НОВЫЙ: подтверждено SNI |
+| `ipfs-gateway` | `dpi_sni` |  | ok | ok | 200 / 14 КБ | на VNPT не блокируется (Viettel по OONI) |
+| `google-groups` | `dpi_sni` |  | ok | ok | 200 / 291 КБ | на VNPT не блокируется (FPT по OONI) |
+
+**Не проверено вживую:** тело `www.roblox.com` (DPI не обходится userspace-разрезом); реальное гео-ограничение DAZN / GeForce NOW / Xbox Cloud Gaming (SPA, проверка на уровне API/стрима); блокировки на FPT, Viettel и MobiFone (сервисы `gamespot`, `linktree`, `google-groups`, `freedom-house`, `ipfs-gateway` на VNPT открыты и оставлены по данным OONI для других ISP); точные даты `since`.
+
+### 0.5 Ревизия и повторная проверка 2026-11-28 (второй проход, VNPT `AS45899`)
+
+**Ревизия правок первого прохода.** Все изменения VN из 0.3 перепроверены и **оставлены**: в данных нет IP-адресов и `http://`, все `testEndpoints` — HTTPS на собственных хостах сервиса, текстовые поля без посторонних инструкций; новые домены Steam — точные хосты Valve (`steam*-a.akamaihd.net`, `steampipe.akamaized.net`, `steambroadcast.akamaized.net`), а не целые `akamaihd.net` / `akamaized.net`. Единственная правка второго прохода в VN-записях: поле `source` у `the-diplomat`, `baocalitoday`, `vn-diaspora-media` сокращено до стиля остального каталога (доказательства — здесь и в 0.4). Удалённые домены первого прохода (`rfagroup.org`, `gssv-play-prodxhome.xboxlive.com`, `cdn.viber.com`, `discord.status`, `discordpartygames.com`, `moscowtimes.ru`, `cdn.meduza.io`, `media.fhel3-1.fna.whatsapp.net`, `speedtest-fra1.digitalocean.com`) — `NXDOMAIN` и в DNS VNPT, и в DoH `1.1.1.1`. `xhome.gssv-play-prod.xboxlive.com` существует, но покрыт оставленным суффиксом `gssv-play-prod.xboxlive.com`.
+
+**Метод второго прохода:** DNS VNPT `203.162.4.190` (UDP) против DoH `https://1.1.1.1/dns-query` (JSON); `curl.exe` с `--resolve host:443:<IP из DoH>`, таймауты 5/8 с, без следования редиректам; контроль — SNI `example.com` на тот же IP (`-k`). WARP выключен (`warp=off` в `1.1.1.1/cdn-cgi/trace`, IP VNPT), `winws2` не запущен, системные настройки не менялись. Разрез ClientHello не повторялся (тела заблокированных хостов — в 0.4). «alert» — сервер сразу отверг чужой SNI (CloudFront, Google LB, GoDaddy), то есть путь до IP открыт.
+
+| хост | DNS VNPT | TLS, реальный SNI | нейтральный SNI | вывод |
+|---|---|---|---|---|
+| `store.steampowered.com`, `steamcommunity.com/market/` | NXDOMAIN | таймаут | ok | DNS + SNI |
+| `steamcdn-a.akamaihd.net`, `steampipe.akamaized.net` | NXDOMAIN | таймаут | ok | DNS + SNI |
+| `api.steampowered.com` | NXDOMAIN | 200 | alert | только DNS |
+| `shared.fastly.steamstatic.com` (`library_hero.jpg`) | NXDOMAIN | 200 / 242 КБ | ok | только DNS |
+| `s.team` | NXDOMAIN | таймаут | ok | DNS + SNI |
+| `www.roblox.com`, `roblox.com` | ok | таймаут | ok | SNI (`apis.roblox.com` — 404, не блокируется) |
+| `www.reddit.com` | NXDOMAIN | 200 / 8 КБ | ok | только DNS (`reddit.com` — ok) |
+| `www.tumblr.com`, `www.change.org`, `www.bbc.com/vietnamese` | NXDOMAIN | таймаут | ok / alert | DNS + SNI |
+| `medium.com`, `www.linkedin.com`, `www.wattpad.com` | ok | таймаут | ok / alert | SNI |
+| `www.bbc.co.uk/iplayer`, `thoibao.de`, `www.rfa.org`, `www.voanews.com`, `www.voatiengviet.com` | — | таймаут | ok / alert | SNI |
+| `thediplomat.com`, `www.baocalitoday.com` | ok | таймаут | ok | SNI — новые записи подтверждены |
+| `dcvonline.net`, `chantroimoimedia.com`, `saigonnhonews.com`, `vietbf.com`, `vietcatholic.net`, `danluan.org`, `nhatbaovanhoa.com` | ok (первые два) | таймаут | ok | SNI — `vn-diaspora-media` подтверждён |
+| `boxitvn.blogspot.com` | — | таймаут | ok | SNI |
+| `www.vietnamhumanrights.net` | — | таймаут | alert | SNI (вероятно) |
+| `dlive.tv` | ok | таймаут | alert | фильтр остался, но `www.`, `graphigo.prd.`, `live.prd.dlive.tv` без A-записей и в DoH — удаление оставлено |
+| `store.playstation.com/en-us/`, `www.nintendo.com/us/store/` | — | 302 / 200 (766 КБ) | ok | открыты — снятие региона `VN` оставлено |
+| `telegram.org`, `web.telegram.org`, `t.me` | ok, те же IP | 200 | — | на VNPT не блокируется (не добавлен) |
+| `ipfs.io`, `groups.google.com`, `linktr.ee`, `freedomhouse.org`, `www.gamespot.com` | ok | 301 / 200 / 200 / 200 / 403 (CF) | ok | на VNPT не блокируются; оставлены по OONI других ISP |
+
+Наблюдение к исходным данным: на VNPT DPI для Steam **не шлёт RST** — ClientHello с реальным SNI тихо отбрасывается (`curl` rc=28 после начала TLS), как и в 0.2.
 
 ---
 

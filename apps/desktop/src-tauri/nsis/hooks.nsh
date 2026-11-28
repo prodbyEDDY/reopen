@@ -1,18 +1,25 @@
-; Reopen NSIS installer hooks (Section 12)
-; - Post-install: locks down %ProgramData%\Reopen ACL, writes installing user SID, installs & starts ReopenService.
-; - Pre-uninstall: stops/deletes ReopenService, unloads WinDivert ONLY if no other bypass tool uses it,
-;   restores original DNS snapshot (IPv4 + IPv6), and cleans HKCU autostart.
+; Reopen NSIS installer hooks (Section 12).
+; All service work is done by reopen-service.exe itself (see crates/reopen-service/src/setup.rs):
+;   --stop       stop the running service before files are replaced (upgrade)
+;   --install    data dir + ACL (well-known SIDs, works on localized Windows), owner SID,
+;                create/update ReopenService (delayed auto start, restart on failure), start it
+;   --uninstall  stop (the service restores DNS and kills its children), delete the service,
+;                unload WinDivert if no other bypass tool uses it, remove %ProgramData%\Reopen
+
+!macro NSIS_HOOK_PREINSTALL
+  IfFileExists "$INSTDIR\reopen-service.exe" 0 +2
+    nsExec::ExecToLog '"$INSTDIR\reopen-service.exe" --stop'
+!macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "New-Item -ItemType Directory -Force -Path C:\ProgramData\Reopen\hostlists, C:\ProgramData\Reopen\logs | Out-Null; icacls C:\ProgramData\Reopen /inheritance:r /grant:r SYSTEM:(OI)(CI)F Administrators:(OI)(CI)F | Out-Null; [System.IO.File]::WriteAllText(\"C:\ProgramData\Reopen\owner.sid\", ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value)"'
-  nsExec::ExecToLog 'sc create ReopenService binPath= "\"$INSTDIR\reopen-service.exe\"" start= delayed-auto DisplayName= "Reopen Network Service"'
-  nsExec::ExecToLog 'sc description ReopenService "Reopen local DPI bypass and VPN routing service"'
-  nsExec::ExecToLog 'sc start ReopenService'
+  nsExec::ExecToLog '"$INSTDIR\reopen-service.exe" --install'
+  Pop $0
+  StrCmp $0 "0" +2 0
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Reopen: the background service could not be started. Open Reopen and press Repair, or reinstall."
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  nsExec::ExecToLog 'sc stop ReopenService'
-  Sleep 1500
-  nsExec::ExecToLog 'sc delete ReopenService'
-  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process -Name winws2,sing-box -ErrorAction SilentlyContinue | Where-Object { $_.Path -like \"*Reopen*\" } | Stop-Process -Force -ErrorAction SilentlyContinue; if (-not (Get-Process -Name winws,winws2,goodbyedpi -ErrorAction SilentlyContinue)) { sc.exe stop WinDivert 2>$null; sc.exe delete WinDivert 2>$null }; Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name Reopen -ErrorAction SilentlyContinue"'
+  IfFileExists "$INSTDIR\reopen-service.exe" 0 +2
+    nsExec::ExecToLog '"$INSTDIR\reopen-service.exe" --uninstall'
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Reopen"
 !macroend

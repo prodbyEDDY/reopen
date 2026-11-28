@@ -12,9 +12,10 @@ Reopen спроектирован так, чтобы работать локал
 - Уникальные идентификаторы компьютера, учётной записи или MAC-адреса.
 
 ### Сетевые запросы по умолчанию
-1. **Определение провайдера и страны сети (при первом запуске или смене сети):** один HTTPS-запрос к настраиваемому эндпоинту Reopen (или резервному публичному сервису ASN без ключа), чтобы определить страну сети и название провайдера для выбора каталога. Если запрос не прошёл, приложение показывает «Ваш провайдер» и работает дальше.
-2. **Обновление каталога сервисов и стратегий (раз в сутки):** скачивание подписанного (Ed25519) JSON-файла. Никакие личные параметры в запросе не передаются.
-3. **Проверка обновлений приложения:** стандартный запрос метаданных релиза GitHub Releases.
+1. **Определение провайдера и страны сети (при первом запуске, смене сети, выходе из сна):** один HTTPS-запрос к публичному сервису `ipwho.is` (запасной — `ipinfo.io`). Эти сервисы видят ваш IP-адрес, как любой сайт. Если запрос не прошёл, страна берётся из языка системы, а провайдер показывается как «Ваш провайдер».
+2. **Проверка сервисов (скан и автопроверка раз в 10 минут, только при включённом обходе):** DNS-over-HTTPS к `1.1.1.1` и `8.8.8.8`, запрос к DNS вашего провайдера/роутера, загрузка тестовых страниц сервисов из каталога и контрольных адресов (`speed.cloudflare.com`, `www.microsoft.com`; для распознавания режима белых списков — `ya.ru`, `www.gosuslugi.ru`). Личные данные в запросы не добавляются.
+3. **Замер пинга VPN-серверов:** запрос `https://www.gstatic.com/generate_204` через каждый ваш сервер.
+4. **Обновление каталога сервисов (раз в сутки, только в сборках с ключом подписи):** скачивание подписанного (Ed25519) JSON-файла без личных параметров.
 
 ### Анонимная статистика (по умолчанию ВЫКЛЮЧЕНА)
 Только если вы **вручную** включили в Настройках пункт *«Отправлять анонимно, какой способ сработал»*, Reopen отправляет обезличенный отчёт вида:
@@ -36,9 +37,10 @@ Reopen is designed to run locally on your Windows PC without collecting personal
 - Hardware IDs, Windows account identifiers, or MAC addresses.
 
 ### Default Network Requests
-1. **ISP & network country detection (first launch / network change):** a single HTTPS request to the configured Reopen endpoint (or keyless public ASN fallback) to detect your network country and ISP name for selecting the regional service catalog. If unavailable, Reopen falls back to "Your ISP".
-2. **Catalog updates (once per day):** downloads Ed25519-signed service/strategy JSON catalogs with no personal parameters.
-3. **App update checks:** fetches release metadata from GitHub Releases.
+1. **ISP & network country detection (first launch, network change, wake from sleep):** one HTTPS request to the public service `ipwho.is` (fallback `ipinfo.io`). They see your IP address, like any website. If it fails, the country comes from the system language and the ISP is shown as "Your ISP".
+2. **Service checks (scans, and auto-checks every 10 minutes while bypass is on):** DNS-over-HTTPS to `1.1.1.1` and `8.8.8.8`, a query to your ISP/router DNS, downloads of the catalog's test pages and of control hosts (`speed.cloudflare.com`, `www.microsoft.com`; `ya.ru`, `www.gosuslugi.ru` to recognise whitelist-only mode). No personal data is added.
+3. **VPN server latency:** a request to `https://www.gstatic.com/generate_204` through each of your servers.
+4. **Catalog updates (daily, only in builds with a signing key):** downloads an Ed25519-signed JSON file with no personal parameters.
 
 ### Anonymous Telemetry (OFF by default)
 Only if you explicitly opt in via Settings (*"Anonymously share which method worked"*), Reopen submits:

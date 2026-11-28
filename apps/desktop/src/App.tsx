@@ -1,100 +1,154 @@
 import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 import { Sidebar, NavTab } from '@/components/Sidebar';
 import { TitleBar } from '@/components/TitleBar';
+import { Toasts } from '@/components/Toasts';
+import { ConnectingState, ServiceDownState } from '@/components/SystemStates';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { ScanScreen } from '@/screens/ScanScreen';
 import { ServicesScreen } from '@/screens/ServicesScreen';
 import { VpnScreen } from '@/screens/VpnScreen';
 import { SettingsScreen } from '@/screens/SettingsScreen';
+import { HelpScreen } from '@/screens/HelpScreen';
 import { TrayWindow } from '@/screens/TrayWindow';
-import { useAppStore, type ServiceEventPayload } from '@/store/useAppStore';
-import type { BadgeVariant } from '@/components/StatusBadge';
+import { useAppStore } from '@/store/useAppStore';
+import type { ServiceEventPayload } from '@/types';
+import { ipc, ipcListen } from '@/ipc';
+import { getOverallStatus, getServiceName, isVpnBinaryMissing } from '@/lib/status';
 
 const VPN_CLIPBOARD_RE = /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|happ):\/\//i;
 
+function isTrayWindow(): boolean {
+  return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('window') === 'tray';
+}
+
+/** Quiet Windows notification for background results (Section 5.7). Main window only. */
+function notifyOs(evt: ServiceEventPayload): void {
+  if (evt.event !== 'notification') return;
+  const { code, service_id } = evt.data;
+  if (!service_id || (code !== 'service_recovered' && code !== 'service_broken')) return;
+  const lang = i18n.language.startsWith('ru') ? 'ru' : 'en';
+  const service = getServiceName(service_id, useAppStore.getState().catalog, lang);
+  const body = i18n.t(code === 'service_recovered' ? 'notify.osServiceRecovered' : 'notify.osServiceBroken', { service });
+  void ipc('show_os_notification', { title: i18n.t('notify.title'), body }).catch(() => undefined);
+}
+
 export const App: React.FC = () => {
   const { t } = useTranslation();
-  const {
-    activeTab,
-    serviceConnected,
-    status,
-    scan,
-    updateAvailable,
-    setActiveTab,
-    hydrateFromService,
-    toggleBypass,
-    toggleVpn,
-    setClipboardSuggestion,
-    handleServiceEvent,
-  } = useAppStore();
+  const activeTab = useAppStore((s) => s.activeTab);
+  const serviceConnected = useAppStore((s) => s.serviceConnected);
+  const hydrated = useAppStore((s) => s.hydrated);
+  const status = useAppStore((s) => s.status);
+  const scanActive = useAppStore((s) => s.scan.active);
+  const updateAvailable = useAppStore((s) => s.updateAvailable);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const toggleBypass = useAppStore((s) => s.toggleBypass);
 
-  const isTrayMode =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('window') === 'tray';
+  const isTrayMode = isTrayWindow();
 
+  // First real status from the service (no placeholder data is ever shown).
   useEffect(() => {
-    hydrateFromService();
-  }, [hydrateFromService]);
+    void useAppStore.getState().hydrateFromService();
+  }, []);
 
-  // Subscribe to Tauri events bridged from ReopenService named pipe (zero UI polling)
+  // Events bridged from ReopenService's named pipe by src-tauri (zero UI polling).
   useEffect(() => {
     let active = true;
     const unlisteners: Array<() => void> = [];
-    (async () => {
-      try {
-        const { listen } = await import('@tauri-apps/api/event');
-        if (!active) return;
-        unlisteners.push(
-          await listen<ServiceEventPayload>('reopen:service-event', (e) => {
-            handleServiceEvent(e.payload);
-          })
-        );
-        unlisteners.push(
-          await listen<NavTab>('reopen:navigate', (e) => {
-            setActiveTab(e.payload);
-          })
-        );
-        unlisteners.push(
-          await listen('reopen:tray-toggle-bypass', () => {
-            const st = useAppStore.getState().status;
-            toggleBypass(!st.bypass_on);
-          })
-        );
-        unlisteners.push(
-          await listen('reopen:tray-toggle-vpn', () => {
-            const st = useAppStore.getState().status;
-            toggleVpn(!st.vpn_on);
-          })
-        );
-      } catch {
-        // Non-Tauri browser preview
-      }
-    })();
+    const add = async <T,>(event: string, handler: (payload: T) => void) => {
+      const un = await ipcListen<T>(event, handler);
+      if (active) unlisteners.push(un);
+      else un();
+    };
+    const store = useAppStore.getState;
+
+    void add<ServiceEventPayload>('reopen:service-event', (evt) => {
+      store().handleServiceEvent(evt);
+      if (!isTrayMode) notifyOs(evt);
+    });
+    void add<{ connected: boolean }>('reopen:service-connection', (payload) => {
+      store().handleConnection(Boolean(payload?.connected));
+    });
+
+    if (!isTrayMode) {
+      const takeDeepLink = async () => {
+        try {
+          const link = await ipc<string | null>('take_pending_deep_link');
+          if (link) store().handleDeepLink(link);
+        } catch {
+          // no pending link
+        }
+      };
+      void takeDeepLink();
+      void add('reopen:deep-link', () => void takeDeepLink());
+      void add<NavTab>('reopen:navigate', (tab) => store().setActiveTab(tab));
+      void add('reopen:tray-toggle-bypass', () => {
+        const st = store().status;
+        void store().toggleBypass(!st.bypass_on || Boolean(st.game_pause_active));
+      });
+      void add('reopen:tray-toggle-vpn', () => {
+        const st = store().status;
+        if (!st.vpn_on && (!st.vpn_configured || isVpnBinaryMissing(st))) {
+          store().setActiveTab('vpn');
+          void ipc('show_main_window', { tab: 'vpn' }).catch(() => undefined);
+          return;
+        }
+        void store().toggleVpn(!st.vpn_on);
+      });
+    }
+
     return () => {
       active = false;
       unlisteners.forEach((fn) => fn());
     };
-  }, [handleServiceEvent, setActiveTab, toggleBypass, toggleVpn]);
+  }, [isTrayMode]);
+
+  const overall = getOverallStatus(status, { connected: serviceConnected, hydrated, scanActive });
+  // Status dot on the tray icon = the sidebar's variant. Nothing is drawn while connecting, so the
+  // icon goes straight from plain to the first real state.
+  const trayIndicator = hydrated || serviceConnected === false ? overall.variant : null;
+
+  // Localized tray menu + tooltip (Section 9: tray texts come from locales too) + icon state.
+  useEffect(() => {
+    if (isTrayMode) return;
+    void ipc('update_tray', {
+      texts: {
+        open: t('app.openWindow'),
+        toggleBypass: status.bypass_on && !status.game_pause_active ? t('tray.bypassOff') : t('tray.bypassOn'),
+        toggleVpn: status.vpn_on ? t('home.vpnDisable') : t('home.vpnEnable'),
+        quit: t('app.quit'),
+        tooltip: t('tray.tooltip', { status: t(overall.labelKey) }),
+      },
+      indicator: trayIndicator,
+    }).catch(() => undefined);
+  }, [isTrayMode, t, overall.labelKey, trayIndicator, status.bypass_on, status.vpn_on, status.game_pause_active]);
+
+  const ready = hydrated && serviceConnected === true;
 
   // Global keyboard shortcuts (Section 8.5): Ctrl+1..5 tabs, Ctrl+Enter main button
   useEffect(() => {
     if (isTrayMode) return;
     const tabs: NavTab[] = ['home', 'scan', 'services', 'vpn', 'settings'];
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setActiveTab('help');
+        return;
+      }
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < tabs.length) {
         e.preventDefault();
         setActiveTab(tabs[idx]);
-      } else if (e.key === 'Enter' && activeTab === 'home') {
+      } else if (e.key === 'Enter' && activeTab === 'home' && ready) {
         e.preventDefault();
-        toggleBypass(!status.bypass_on);
+        void toggleBypass(!status.bypass_on || Boolean(status.game_pause_active));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isTrayMode, activeTab, status.bypass_on, setActiveTab, toggleBypass]);
+  }, [isTrayMode, activeTab, ready, status.bypass_on, status.game_pause_active, setActiveTab, toggleBypass]);
 
   // Auto-detect VPN URI in clipboard on window focus (Section 7.2)
   useEffect(() => {
@@ -103,7 +157,7 @@ export const App: React.FC = () => {
       try {
         const text = await navigator.clipboard?.readText?.();
         if (text && VPN_CLIPBOARD_RE.test(text.trim())) {
-          setClipboardSuggestion(text.trim());
+          useAppStore.getState().setClipboardSuggestion(text.trim());
         }
       } catch {
         // Clipboard permission denied or unavailable — silently ignore
@@ -111,7 +165,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [isTrayMode, setClipboardSuggestion]);
+  }, [isTrayMode]);
 
   if (isTrayMode) {
     return (
@@ -119,8 +173,7 @@ export const App: React.FC = () => {
         onOpenMain={async (tab) => {
           if (tab) setActiveTab(tab);
           try {
-            const { invoke } = await import('@tauri-apps/api/core');
-            await invoke('show_main_window', { tab: tab ?? 'home' });
+            await ipc('show_main_window', { tab: tab ?? 'home' });
           } catch {
             // Browser preview fallback
           }
@@ -129,41 +182,24 @@ export const App: React.FC = () => {
     );
   }
 
-  let statusVariant: BadgeVariant = 'idle';
-  let statusLabel = t('sidebarStatus.off');
-  let statusIcon: 'auto' | 'shield' | 'spinner' | 'game' | 'none' = 'none';
-
-  if (!serviceConnected) {
-    statusVariant = 'err';
-    statusLabel = t('sidebarStatus.serviceDown');
-  } else if (status.offline) {
-    statusVariant = 'idle';
-    statusLabel = t('sidebarStatus.offline');
-  } else if (status.whitelist_mode) {
-    statusVariant = 'err';
-    statusLabel = t('sidebarStatus.whitelist');
-  } else if (status.game_pause_active) {
-    statusVariant = 'vpn';
-    statusLabel = t('sidebarStatus.gamePause');
-    statusIcon = 'game';
-  } else if (scan.active || status.scanning) {
-    statusVariant = 'scan';
-    statusLabel = t('sidebarStatus.scanning');
-    statusIcon = 'spinner';
-  } else if (status.bypass_on && status.vpn_on) {
-    statusVariant = 'ok';
-    statusLabel = t('sidebarStatus.bothOn');
-  } else if (status.bypass_on) {
-    statusVariant = 'ok';
-    statusLabel = t('sidebarStatus.bypassOn');
-  } else if (status.vpn_on) {
-    statusVariant = 'vpn';
-    statusLabel = t('sidebarStatus.vpnOnly');
-    statusIcon = 'shield';
-  } else if (status.first_run) {
-    statusVariant = 'idle';
-    statusLabel = t('sidebarStatus.firstRun');
-  }
+  let content: React.ReactNode;
+  if (serviceConnected === false) content = <ServiceDownState />;
+  else if (!hydrated) content = <ConnectingState />;
+  else if (activeTab === 'home') content = <HomeScreen />;
+  else if (activeTab === 'scan') content = <ScanScreen />;
+  else if (activeTab === 'services') content = <ServicesScreen />;
+  else if (activeTab === 'vpn') content = <VpnScreen />;
+  else if (activeTab === 'help')
+    content = (
+      <HelpScreen
+        onRescan={() => void useAppStore.getState().startScan('fast', 'fast')}
+        onExportDiagnostics={async () => {
+          const res = await useAppStore.getState().exportDiagnostics();
+          if ('path' in res) await useAppStore.getState().revealExportedFile(res.path);
+        }}
+      />
+    );
+  else content = <SettingsScreen />;
 
   return (
     <div
@@ -178,18 +214,30 @@ export const App: React.FC = () => {
       <Sidebar
         activeTab={activeTab}
         onSelect={setActiveTab}
-        statusVariant={statusVariant}
-        statusLabel={statusLabel}
-        statusIcon={statusIcon}
+        statusVariant={overall.variant}
+        statusLabel={t(overall.labelKey)}
+        statusIcon={overall.icon}
         updateVersion={updateAvailable}
       />
-      <main style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <main
+        style={{
+          position: 'relative',
+          flex: 1,
+          minWidth: 0,
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
         <TitleBar />
-        {activeTab === 'home' && <HomeScreen />}
-        {activeTab === 'scan' && <ScanScreen />}
-        {activeTab === 'services' && <ServicesScreen />}
-        {activeTab === 'vpn' && <VpnScreen />}
-        {activeTab === 'settings' && <SettingsScreen />}
+        <div
+          key={ready ? activeTab : 'state'}
+          className="screen-enter"
+          style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+        >
+          {content}
+        </div>
+        <Toasts />
       </main>
     </div>
   );

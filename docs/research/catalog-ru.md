@@ -4,6 +4,70 @@
 > **Дата исследования:** 2026-11-28  
 > **Статус:** Проверено по открытым источникам (OONI, РКН/МИД РФ, Cloudflare, ntc.party, Habr, zapret/zapret-discord-youtube, официальные заявления вендоров)  
 > **Объём каталога:** **100** подтверждённых сервисов (из них 15 закреплённых — `pinRank` 1–15) + **15** проверенных гипотез, сознательно исключённых из активного списка (разблокированы, работают без обхода или статус «не проверено»).
+> **Структурный аудит 2026-11-28:** домены и `testEndpoints` перепроверены — см. **раздел 0**. Раздел 0 и `catalogs/services.json` имеют приоритет над таблицами 2.4 и приложением раздела 6.
+
+---
+
+## 0. Структурный аудит каталога RU 2026-11-28 (имеет приоритет над 2.4 и 6)
+
+### 0.1 Метод и ограничения
+
+- Аудит выполнялся с машины во **Вьетнаме** (VNPT `AS45899`), поэтому **доступность из РФ, тип блокировки и даты `since` вживую не проверялись** — только структура и «здоровье» эндпоинтов.
+- Структура: уникальные `id`, `name.ru` + `name.en`, категории и типы блокировок из перечней схемы, уникальность `pinRank`, формат доменов, все `testEndpoints` — `https://` на хостах из `domains` сервиса, без IP; иконки есть в `ServiceIcon.tsx`.
+- Существование доменов — DoH `https://1.1.1.1/dns-query` (JSON). Каждый `testEndpoint` — `curl.exe` с `--resolve` на IP из DoH, без следования редиректам (как сканер: `redirect::Policy::none()`), UA Chrome 131 (как `BROWSER_UA` сканера) и `reopen-probe/1.0`; фиксировались статус, размер тела и цель редиректа. Сервисы с геоблоком для РФ из Вьетнама отвечают как для любого не-российского IP — проверка подтверждает только, что эндпоинт отдаёт реальную страницу, а не что он блокируется в РФ.
+
+### 0.2 Итог
+
+- **RU = 100** (`geo_block` 48, `dpi_sni` 37, `freeze` 6, `ip_block` 6, `throttle` 2, `dns` 1; обход 46 / только VPN 54). Дубликатов `id` и `pinRank` нет.
+- **`pinRank` 1–6 без изменений:** `youtube`, `discord`, `instagram`, `whatsapp`, `telegram`, `chatgpt` (7–15: `x-twitter`, `viber`, `signal`, `facebook`, `claude`, `gemini`, `soundcloud`, `spotify`, `cloudflare-sites`).
+
+### 0.3 Домены
+
+- **Удалены (не существуют — `NXDOMAIN` в DoH):** `discord.status` (→ `discordstatus.com`), `discordpartygames.com`, `media.fhel3-1.fna.whatsapp.net`, `cdn.viber.com`, `cdn.meduza.io`, `moscowtimes.ru`, `speedtest-fra1.digitalocean.com`.
+- **Добавлены (сервисы переехали — старые хосты отвечают `301/308` на новые):** `notebooklm` +`notebook.google.com`, `notebook.google`; `microsoft-copilot` +`copilot.com`; `runway` +`runway.com`.
+- **Добавлены (собственные хосты сервиса):** `claude` +`claude.com`, +`claudeusercontent.com` (артефакты; wildcard на IP Anthropic); `chatgpt` `cdn.oaistatic.com` → `oaistatic.com` (есть ещё `persistent.oaistatic.com`); `microsoft-downloads` +`www.microsoft.com` (страница и API выдачи ссылок ISO), +`vlscppe.microsoft.com` (сессионная проверка страницы загрузки).
+- **Широкие, но намеренные записи (оставлены):** `aws-cloudfront` (`amazonaws.com`, `cloudfront.net`) и `cloudflare-sites` (`workers.dev`, `pages.dev`, `r2.dev` …) — это сами инфраструктурные «сервисы» заморозки 16 КБ; `fbcdn.net` общий у четырёх сервисов Meta (`meta`, все `dpi_sni`); `www.microsoft.com` — нужен для выдачи ссылок на ISO.
+
+### 0.4 `testEndpoints`
+
+Убраны корни CDN/API, отдающие `403/404`/пустое тело, редиректы на логин и на хосты вне `domains`; где был стабильный публичный ресурс — подставлен он.
+
+- **Удалены без замены (корни с пустым ответом или дубли):** `youtubei.googleapis.com`, `geo.dailymotion.com`, `static.crunchyroll.com`, `gql.twitch.tv`, `static.whatsapp.net` (404), `init.ess.apple.com` и `xboxlive.com` (сертификат не проходит проверку, rc=60), `a.slack-edge.com`, `obs.line-scdn.net`, `static.cdninstagram.com`, `i.instagram.com`, `static.xx.fbcdn.net`, `sf16-website-login.neutral.ttwstatic.com`, `c10.patreonusercontent.com`, `assets.ficbook.net`, `a-v2.sndcdn.com`, `api-v2.soundcloud.com`, `images.chesscomfiles.com`, `accounts.ea.com`, `eu.shop.battle.net` (→ логин), `staticdelivery.nexusmods.com` (403), `generativelanguage.googleapis.com`, `www.bing.com/chat`, `api.perplexity.ai`, `api.elevenlabs.io`, `cdn1.suno.ai`, `static.canva.com`, `static.figma.com`, `d3njjcbhbojbot.cloudfront.net`, `img-c.udemycdn.com`, `international.download.nvidia.com`, `software.download.prss.microsoft.com`, `d1.awsstatic.com`, `api.protonvpn.ch`, `api.cloudflareclient.com`, `api.nordvpn.com`, `api.surfshark.com`, `api.mullvad.net`, `s.pximg.net`, `mirostatic.com`, `app.grammarly.com` (→ `www.grammarly.com/1`), `drivers.amd.com` (→ `www.amd.com`).
+- **Заменены:**
+
+| `id` | было | стало | причина (ответ 28.11.2026) |
+|---|---|---|---|
+| `x-twitter` | `abs.twimg.com/` | `abs.twimg.com/favicons/twitter.3.ico` | корень — ошибка; twimg на отдельном CDN, проверять его нужно отдельно от `x.com` |
+| `chatgpt` / `claude` | `api.openai.com/`, `api.anthropic.com/`, `console.anthropic.com/` | `openai.com/` (446 КБ), `www.anthropic.com/` (169 КБ) | корни API — `421`/`404`; `console.anthropic.com` → `301` на `platform.claude.com` (покрыт `claude.com`) |
+| `twitch` | `static-cdn.jtvnw.net/` | `…/ttv-static/404_preview-1920x1080.jpg` (40 КБ) | корень CDN |
+| `discord` | `cdn.discordapp.com/` | `…/embed/avatars/0.png` | корень CDN |
+| `signal` | `chat.signal.org/`, `updates2.signal.org/` | `signal.org/download/` | сертификаты частного CA Signal — обычная проверка TLS не проходит (curl rc=60) |
+| `vimeo` | `player.vimeo.com/` | `player.vimeo.com/video/76979871` (34 КБ) | корень → `vimeo.com/features` |
+| `netflix` | `assets.nflxext.com/` | `…/ffe/siteui/common/icons/nficon2016.ico` (17 КБ) | корень — пустое тело |
+| `telegram` | `t.me/` | `t.me/telegram` (11 КБ) | корень → `telegram.org` |
+| `viber`, `mullvad`, `expressvpn` | `www.viber.com/`, `mullvad.net/`, `…/support` | `/en/` (58 КБ), `/en` (60 КБ), `/support/` (367 КБ) | редирект на локаль / слеш |
+| `facetime` | `facetime.apple.com/` | `facetime.apple.com/join` (16 КБ) | редирект на `apple.com` вне `domains` (то же в `infraGroups.apple`) |
+| `snapchat` | `web.snapchat.com/` | `www.snapchat.com/web/` (21 КБ) | редирект |
+| `bluesky` | `public.api.bsky.app/` | `…/xrpc/app.bsky.actor.getProfile?actor=bsky.app` | корень — пустое тело; публичный API без логина |
+| `deezer` | `api.deezer.com/` | `api.deezer.com/chart` (67 КБ) | корень — пустое тело |
+| `nintendo` | `www.nintendo.com/`, `accounts.nintendo.com/` | `www.nintendo.com/us/store/` (767 КБ) | выбор региона / редирект на логин |
+| `notebooklm` | `notebooklm.google.com/`, `notebooklm.google/` | `notebook.google.com/` (489 КБ), `notebook.google/` (138 КБ) | `301` на новые хосты |
+| `microsoft-copilot` | `copilot.microsoft.com/` | `copilot.com/` (345 КБ) + `copilot.microsoft.com/` | `301` на `copilot.com` (то же в `infraGroups.microsoft`) |
+| `github-copilot` | `api.githubcopilot.com/`, `copilot-proxy.githubusercontent.com/` | те же хосты, `/_ping` (200) | корни — 404 |
+| `cursor` | `www.cursor.com/` | `cursor.com/` (570 КБ) | `308` |
+| `runway` | `runwayml.com/` | `runway.com/` (1,2 МБ) | `308` на `runway.com` |
+| `atlassian` | `id.atlassian.com/` | `jira.atlassian.com/` (публичный Jira, 1,1 МБ) | редирект на логин |
+| `jetbrains` | `account.jetbrains.com/` | `account.jetbrains.com/login` (27 КБ) | редирект |
+| `google-cloud` | `console.cloud.google.com/` | `firebase.google.com/` (520 КБ) | редирект на `accounts.google.com` |
+| `mongodb` | `cloud.mongodb.com/` | `downloads.mongodb.org/full.json` | редирект на логин `account.mongodb.com` |
+| `nexusmods` | — | +`users.nexusmods.com/` (200, 17,6 КБ) | `www.` отдаёт CF-челлендж 5 КБ — без тела > 16 КБ заморозку не увидеть |
+| `pastebin` | `/faq` | `/doc_api` | крупнее и стабильнее |
+
+### 0.5 Что осталось и не проверено
+
+- **Анти-бот для не-браузерного TLS** (ответ есть, `dl_ok` проходит, но тело мало): Cloudflare-челлендж `403` ~5 КБ — `ao3`, `nexusmods` (`www.`), `midjourney`, `perplexity`, `mediazona`, `politico`, `nordvpn`, `www.epicgames.com`; Akamai `403` 0 Б — `adobe`, `autodesk`, `www.oracle.com`; `429` — `explorer.ooni.org`, `web.archive.org`. Публичных стабильных альтернатив без челленджа не найдено (пробовались `/feed/`, `/rss`, `/tos`, `/about`, `help.`/`forums.`/`next.`).
+- Корни API, отдающие `200` с пустым телом и оставленные как реальные хосты клиента: `discord.com/api/v10/gateway`, `apresolve.spotify.com`, `api2.cursor.sh`, `zello.io`.
+- Не проверялось: реальная доступность из РФ, типы блокировок, `since`, троттлинг YouTube/Telegram, режим «белых списков».
 
 ---
 

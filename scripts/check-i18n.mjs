@@ -5,14 +5,22 @@ const root = path.resolve(import.meta.dirname, '..');
 const ruPath = path.join(root, 'locales', 'ru.json');
 const enPath = path.join(root, 'locales', 'en.json');
 
-const ru = JSON.parse(fs.readFileSync(ruPath, 'utf8'));
-const en = JSON.parse(fs.readFileSync(enPath, 'utf8'));
+// Main namespace + the help guide namespace (help.*.json) are checked together.
+const ru = {
+  ...JSON.parse(fs.readFileSync(ruPath, 'utf8')),
+  __help: JSON.parse(fs.readFileSync(path.join(root, 'locales', 'help.ru.json'), 'utf8')),
+};
+const en = {
+  ...JSON.parse(fs.readFileSync(enPath, 'utf8')),
+  __help: JSON.parse(fs.readFileSync(path.join(root, 'locales', 'help.en.json'), 'utf8')),
+};
 
 function flatten(obj, prefix = '') {
   const out = {};
   for (const [k, v] of Object.entries(obj)) {
     const key = prefix ? `${prefix}.${k}` : k;
-    if (v && typeof v === 'object' && !Array.isArray(v)) {
+    if (v && typeof v === 'object') {
+      // Arrays are flattened by index so list items (help steps, FAQ) are checked too.
       Object.assign(out, flatten(v, key));
     } else {
       out[key] = v;

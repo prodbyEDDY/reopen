@@ -14,9 +14,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "1,midsld" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "1,midsld"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Confirmed live on VN Steam (STEAM_ON.cmd, blockcheck2.log). Splits TLS header byte 1 + mid-SLD."
     },
     {
@@ -30,9 +50,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "midsld" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "midsld"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Single split inside SNI second-level domain."
     },
     {
@@ -46,9 +86,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "2" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "2"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Confirmed on VN Steam. Splits TLS record header after 16 03."
     },
     {
@@ -62,9 +122,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "1,midsld,1220" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "1,midsld,1220"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Confirmed on VN Steam. Tailored for Chrome/Kyber ML-KEM large ClientHello."
     },
     {
@@ -78,9 +158,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "7-point SNI slicing for stateful DPIs with small reassembly buffers."
     },
     {
@@ -94,9 +194,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multidisorder", "params": { "pos": "1,midsld" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multidisorder",
+              "params": {
+                "pos": "1,midsld"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Reverse-order split at byte 1 and midsld."
     },
     {
@@ -110,9 +230,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multidisorder", "params": { "pos": "midsld" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multidisorder",
+              "params": {
+                "pos": "midsld"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Minimal 2-packet reverse split across SNI."
     },
     {
@@ -126,9 +266,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multidisorder", "params": { "pos": "2" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multidisorder",
+              "params": {
+                "pos": "2"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Reverse split inside TLS record header."
     },
     {
@@ -142,9 +302,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multidisorder", "params": { "pos": "1,midsld,1220" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multidisorder",
+              "params": {
+                "pos": "1,midsld,1220"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Kyber/ML-KEM multi-segment reverse disorder."
     },
     {
@@ -158,9 +338,27 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["http"],
-      "default_ports": [80],
-      "steps": [{ "payload": ["http_req"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "http_hostcase", "params": {} }] }],
+      "filter_l7": [
+        "http"
+      ],
+      "default_ports": [
+        80
+      ],
+      "steps": [
+        {
+          "payload": [
+            "http_req"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "http_hostcase",
+              "params": {}
+            }
+          ]
+        }
+      ],
       "notes": "Rewrites Host: to host: (RFC-compliant, zero packet splitting)."
     },
     {
@@ -174,9 +372,27 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["http"],
-      "default_ports": [80],
-      "steps": [{ "payload": ["http_req"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "http_methodeol", "params": {} }] }],
+      "filter_l7": [
+        "http"
+      ],
+      "default_ports": [
+        80
+      ],
+      "steps": [
+        {
+          "payload": [
+            "http_req"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "http_methodeol",
+              "params": {}
+            }
+          ]
+        }
+      ],
       "notes": "Prepends CRLF before HTTP method."
     },
     {
@@ -190,9 +406,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["http"],
-      "default_ports": [80],
-      "steps": [{ "payload": ["http_req"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "method+2,midsld" } }] }],
+      "filter_l7": [
+        "http"
+      ],
+      "default_ports": [
+        80
+      ],
+      "steps": [
+        {
+          "payload": [
+            "http_req"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "method+2,midsld"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Splits HTTP verb and Host SLD."
     },
     {
@@ -206,9 +442,30 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "10,midsld", "seqovl": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "10,midsld",
+                "seqovl": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "1-byte zero sequence overlap on first segment."
     },
     {
@@ -222,10 +479,32 @@
       "init_preset": "randomize_default_tls",
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "10,midsld", "seqovl": "#fake_default_tls", "seqovl_pattern": "fake_default_tls" } }] }],
-      "notes": "Prepends randomized fake TLS ClientHello before sequence offset 0."
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "10,midsld",
+                "seqovl": "#fake_rnd_tls",
+                "seqovl_pattern": "fake_rnd_tls"
+              }
+            }
+          ]
+        }
+      ],
+      "notes": "Prepends randomized fake TLS ClientHello before sequence offset 0. Uses fake_rnd_tls (randomized copy) so other profiles keep the stock fake."
     },
     {
       "id": "tls-t1-multidisorder-seqovl-midsld",
@@ -238,9 +517,30 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multidisorder", "params": { "pos": "midsld", "seqovl": "midsld-1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multidisorder",
+              "params": {
+                "pos": "midsld",
+                "seqovl": "midsld-1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Reverse disorder with overlapping prefix before midsld."
     },
     {
@@ -254,10 +554,32 @@
       "init_preset": "randomize_default_tls",
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multidisorder", "params": { "pos": "2,midsld", "seqovl": "1", "seqovl_pattern": "fake_default_tls" } }] }],
-      "notes": "Disorder + TLS-pattern 1-byte overlap."
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multidisorder",
+              "params": {
+                "pos": "2,midsld",
+                "seqovl": "1",
+                "seqovl_pattern": "fake_rnd_tls"
+              }
+            }
+          ]
+        }
+      ],
+      "notes": "Disorder + TLS-pattern 1-byte overlap. Uses fake_rnd_tls (randomized copy) so other profiles keep the stock fake."
     },
     {
       "id": "tls-t1-tcpseg-seqovl-drop",
@@ -270,9 +592,34 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "tcpseg", "params": { "pos": "0,-1", "seqovl": "1" } }, { "func": "drop", "params": {} }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "tcpseg",
+              "params": {
+                "pos": "0,-1",
+                "seqovl": "1"
+              }
+            },
+            {
+              "func": "drop",
+              "params": {}
+            }
+          ]
+        }
+      ],
       "notes": "Single re-emitted segment shifted back 1 byte with zero overlap."
     },
     {
@@ -286,9 +633,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": "-s1", "actions": [{ "func": "oob", "params": { "urp": "midsld" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": "-s1",
+          "actions": [
+            {
+              "func": "oob",
+              "params": {
+                "urp": "midsld"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Injects 1 TCP URG OOB byte at midsld."
     },
     {
@@ -302,9 +669,29 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": "-s1", "actions": [{ "func": "oob", "params": { "urp": "0" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": "-s1",
+          "actions": [
+            {
+              "func": "oob",
+              "params": {
+                "urp": "0"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Injects TCP URG OOB byte at offset 0."
     },
     {
@@ -318,11 +705,39 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
       "steps": [
-        { "payload": [], "out_range": "-d10", "in_range": null, "actions": [{ "func": "syndata", "params": {} }] },
-        { "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "1,midsld" } }] }
+        {
+          "payload": [],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "syndata",
+              "params": {}
+            }
+          ]
+        },
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "1,midsld"
+              }
+            }
+          ]
+        }
       ],
       "notes": "Sends 16 zero bytes in TCP SYN + splits ClientHello."
     },
@@ -337,11 +752,42 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
       "steps": [
-        { "payload": [], "out_range": "-d10", "in_range": null, "actions": [{ "func": "wssize", "params": { "wsize": "1", "scale": "6" } }] },
-        { "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "1,midsld" } }] }
+        {
+          "payload": [],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "wssize",
+              "params": {
+                "wsize": "1",
+                "scale": "6"
+              }
+            }
+          ]
+        },
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "1,midsld"
+              }
+            }
+          ]
+        }
       ],
       "notes": "Forces server to fragment TLS 1.2 Certificate packet + splits ClientHello."
     },
@@ -356,9 +802,30 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["http"],
-      "default_ports": [80],
-      "steps": [{ "payload": ["http_req"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "multisplit", "params": { "pos": "method+2,midsld", "seqovl": "1" } }] }],
+      "filter_l7": [
+        "http"
+      ],
+      "default_ports": [
+        80
+      ],
+      "steps": [
+        {
+          "payload": [
+            "http_req"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "method+2,midsld",
+                "seqovl": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "HTTP split + 1-byte seq overlap."
     },
     {
@@ -372,9 +839,32 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "tcp_seq": "-3000", "tls_mod": "rnd,dupsid,rndsni", "repeats": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_tls",
+                "tcp_seq": "-3000",
+                "tls_mod": "rnd,dupsid,rndsni",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Negative-sequence fake ClientHello with randomized SNI and duplicated Session ID."
     },
     {
@@ -388,9 +878,32 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "tcp_seq": "-3000", "tls_mod": "rnd,dupsid,padencap", "repeats": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_tls",
+                "tcp_seq": "-3000",
+                "tls_mod": "rnd,dupsid,padencap",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "padencap pads fake TLS to encapsulate real Kyber ClientHello length."
     },
     {
@@ -404,9 +917,32 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "badsum": "", "tls_mod": "rnd,dupsid,rndsni", "repeats": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_tls",
+                "badsum": "",
+                "tls_mod": "rnd,dupsid,rndsni",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Bad TCP checksum decoy."
     },
     {
@@ -420,9 +956,32 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "tcp_ts": "-1000", "tls_mod": "rnd,dupsid,rndsni", "repeats": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_tls",
+                "tcp_ts": "-1000",
+                "tls_mod": "rnd,dupsid,rndsni",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "PAWS timestamp fooling; requires Windows TCP timestamps enabled."
     },
     {
@@ -436,9 +995,33 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "tcp_ack": "-66000", "tcp_ts_up": "", "tls_mod": "rnd,dupsid,rndsni", "repeats": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_tls",
+                "tcp_ack": "-66000",
+                "tcp_ts_up": "",
+                "tls_mod": "rnd,dupsid,rndsni",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Out-of-window ACK + tcp_ts_up."
     },
     {
@@ -452,9 +1035,30 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fakedsplit", "params": { "pos": "midsld", "tcp_seq": "-3000" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fakedsplit",
+              "params": {
+                "pos": "midsld",
+                "tcp_seq": "-3000"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Brackets both split halves with badseq fakes."
     },
     {
@@ -468,9 +1072,30 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fakeddisorder", "params": { "pos": "midsld", "tcp_seq": "-3000" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fakeddisorder",
+              "params": {
+                "pos": "midsld",
+                "tcp_seq": "-3000"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Reverse-order split bracketed with badseq fakes."
     },
     {
@@ -484,9 +1109,31 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "hostfakesplit", "params": { "midhost": "midsld", "tcp_seq": "-3000", "repeats": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "hostfakesplit",
+              "params": {
+                "midhost": "midsld",
+                "tcp_seq": "-3000",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Splits real SNI at midsld surrounded by fake randomized hostname segments."
     },
     {
@@ -500,9 +1147,31 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "hostfakesplit", "params": { "midhost": "midsld", "tcp_ts": "-1000", "repeats": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "hostfakesplit",
+              "params": {
+                "midhost": "midsld",
+                "tcp_ts": "-1000",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Host-targeted fake split with PAWS timestamp fooling."
     },
     {
@@ -516,9 +1185,31 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["http"],
-      "default_ports": [80],
-      "steps": [{ "payload": ["http_req"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_http", "tcp_seq": "-3000", "repeats": "1" } }] }],
+      "filter_l7": [
+        "http"
+      ],
+      "default_ports": [
+        80
+      ],
+      "steps": [
+        {
+          "payload": [
+            "http_req"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_http",
+                "tcp_seq": "-3000",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Fake HTTP GET with badseq."
     },
     {
@@ -532,9 +1223,30 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["http"],
-      "default_ports": [80],
-      "steps": [{ "payload": ["http_req"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fakedsplit", "params": { "pos": "midsld", "badsum": "" } }] }],
+      "filter_l7": [
+        "http"
+      ],
+      "default_ports": [
+        80
+      ],
+      "steps": [
+        {
+          "payload": [
+            "http_req"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fakedsplit",
+              "params": {
+                "pos": "midsld",
+                "badsum": ""
+              }
+            }
+          ]
+        }
+      ],
       "notes": "HTTP split with badsum fakes."
     },
     {
@@ -548,10 +1260,39 @@
       "init_preset": "randomize_default_tls",
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "tcp_md5": "", "repeats": "11", "tls_mod": "rnd,dupsid,sni=www.google.com" } }, { "func": "multidisorder", "params": { "pos": "1,midsld" } }] }],
-      "notes": "Exact YouTube preset2_example.cmd profile against RU TSPU."
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_rnd_tls",
+                "tcp_md5": "",
+                "repeats": "11",
+                "tls_mod": "rnd,dupsid,sni=www.google.com"
+              }
+            },
+            {
+              "func": "multidisorder",
+              "params": {
+                "pos": "1,midsld"
+              }
+            }
+          ]
+        }
+      ],
+      "notes": "Exact YouTube preset2_example.cmd profile against RU TSPU. Uses fake_rnd_tls (randomized copy) so other profiles keep the stock fake."
     },
     {
       "id": "tls-t3-fake-md5-badseq-multidisorder",
@@ -564,10 +1305,39 @@
       "init_preset": "randomize_default_tls",
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "tcp_md5": "", "tcp_seq": "-10000", "repeats": "6" } }, { "func": "multidisorder", "params": { "pos": "midsld" } }] }],
-      "notes": "General HTTPS preset2_example.cmd profile."
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_rnd_tls",
+                "tcp_md5": "",
+                "tcp_seq": "-10000",
+                "repeats": "6"
+              }
+            },
+            {
+              "func": "multidisorder",
+              "params": {
+                "pos": "midsld"
+              }
+            }
+          ]
+        }
+      ],
+      "notes": "General HTTPS preset2_example.cmd profile. Uses fake_rnd_tls (randomized copy) so other profiles keep the stock fake."
     },
     {
       "id": "tls-t3-fake-autottl-multisplit",
@@ -580,9 +1350,39 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "ip_autottl": "-2,3-20", "ip6_autottl": "-2,3-20", "tls_mod": "rnd,dupsid,rndsni", "repeats": "6" } }, { "func": "multisplit", "params": { "pos": "1,midsld" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_tls",
+                "ip_autottl": "-2,3-20",
+                "ip6_autottl": "-2,3-20",
+                "tls_mod": "rnd,dupsid,rndsni",
+                "repeats": "6"
+              }
+            },
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "1,midsld"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Dual-stack autottl + multisplit."
     },
     {
@@ -596,9 +1396,43 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "ip_autottl": "-2,3-20", "ip6_autottl": "-2,3-20", "tcp_md5": "", "tls_mod": "rnd,dupsid,padencap", "repeats": "6" } }, { "func": "fakedsplit", "params": { "pos": "midsld", "ip_autottl": "-2,3-20", "ip6_autottl": "-2,3-20", "tcp_md5": "" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_tls",
+                "ip_autottl": "-2,3-20",
+                "ip6_autottl": "-2,3-20",
+                "tcp_md5": "",
+                "tls_mod": "rnd,dupsid,padencap",
+                "repeats": "6"
+              }
+            },
+            {
+              "func": "fakedsplit",
+              "params": {
+                "pos": "midsld",
+                "ip_autottl": "-2,3-20",
+                "ip6_autottl": "-2,3-20",
+                "tcp_md5": ""
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Heavyweight dual-stack combo with padencap for Kyber + stateful DPI."
     },
     {
@@ -612,9 +1446,33 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "hostfakesplit", "params": { "disorder_after": "", "midhost": "midsld", "ip_autottl": "-2,3-20", "ip6_autottl": "-2,3-20", "repeats": "1" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "hostfakesplit",
+              "params": {
+                "disorder_after": "",
+                "midhost": "midsld",
+                "ip_autottl": "-2,3-20",
+                "ip6_autottl": "-2,3-20",
+                "repeats": "1"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Host fake split with disordered tail and dual-stack autottl."
     },
     {
@@ -628,9 +1486,39 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["tls"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["tls_client_hello"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_tls", "ip_ttl": "4", "ip6_ttl": "4", "tls_mod": "rnd,dupsid,rndsni", "repeats": "6" } }, { "func": "multisplit", "params": { "pos": "1,midsld" } }] }],
+      "filter_l7": [
+        "tls"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "tls_client_hello"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_tls",
+                "ip_ttl": "4",
+                "ip6_ttl": "4",
+                "tls_mod": "rnd,dupsid,rndsni",
+                "repeats": "6"
+              }
+            },
+            {
+              "func": "multisplit",
+              "params": {
+                "pos": "1,midsld"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Fixed TTL=4 fallback when autottl cannot infer server hop count."
     },
     {
@@ -644,9 +1532,40 @@
       "init_preset": null,
       "blobs": [],
       "wf_parts": [],
-      "filter_l7": ["http"],
-      "default_ports": [80],
-      "steps": [{ "payload": ["http_req"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_http", "ip_autottl": "-2,3-20", "ip6_autottl": "-2,3-20", "tcp_md5": "" } }, { "func": "fakedsplit", "params": { "ip_autottl": "-2,3-20", "ip6_autottl": "-2,3-20", "tcp_md5": "" } }] }],
+      "filter_l7": [
+        "http"
+      ],
+      "default_ports": [
+        80
+      ],
+      "steps": [
+        {
+          "payload": [
+            "http_req"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_http",
+                "ip_autottl": "-2,3-20",
+                "ip6_autottl": "-2,3-20",
+                "tcp_md5": ""
+              }
+            },
+            {
+              "func": "fakedsplit",
+              "params": {
+                "ip_autottl": "-2,3-20",
+                "ip6_autottl": "-2,3-20",
+                "tcp_md5": ""
+              }
+            }
+          ]
+        }
+      ],
       "notes": "HTTP preset2_example.cmd profile."
     },
     {
@@ -658,11 +1577,36 @@
       "requires_incoming": false,
       "requires_empty_tcp": false,
       "init_preset": null,
-      "blobs": ["quic_google"],
-      "wf_parts": ["quic_initial_ietf"],
-      "filter_l7": ["quic"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["quic_initial"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "quic_google", "repeats": "11" } }] }],
+      "blobs": [
+        "quic_google"
+      ],
+      "wf_parts": [
+        "quic_initial_ietf"
+      ],
+      "filter_l7": [
+        "quic"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "quic_initial"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "quic_google",
+                "repeats": "11"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "YouTube QUIC Initial fake burst using quic_initial_www_google_com.bin."
     },
     {
@@ -675,10 +1619,33 @@
       "requires_empty_tcp": false,
       "init_preset": null,
       "blobs": [],
-      "wf_parts": ["quic_initial_ietf"],
-      "filter_l7": ["quic"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["quic_initial"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "fake_default_quic", "repeats": "6" } }] }],
+      "wf_parts": [
+        "quic_initial_ietf"
+      ],
+      "filter_l7": [
+        "quic"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "quic_initial"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "fake_default_quic",
+                "repeats": "6"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "General QUIC Initial fake burst."
     },
     {
@@ -691,10 +1658,37 @@
       "requires_empty_tcp": false,
       "init_preset": null,
       "blobs": [],
-      "wf_parts": ["quic_initial_ietf"],
-      "filter_l7": ["quic"],
-      "default_ports": [443],
-      "steps": [{ "payload": ["quic_initial"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "send", "params": { "ipfrag": "", "ipfrag_pos_udp": "8" } }, { "func": "drop", "params": {} }] }],
+      "wf_parts": [
+        "quic_initial_ietf"
+      ],
+      "filter_l7": [
+        "quic"
+      ],
+      "default_ports": [
+        443
+      ],
+      "steps": [
+        {
+          "payload": [
+            "quic_initial"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "send",
+              "params": {
+                "ipfrag": "",
+                "ipfrag_pos_udp": "8"
+              }
+            },
+            {
+              "func": "drop",
+              "params": {}
+            }
+          ]
+        }
+      ],
       "notes": "UDP IP fragmentation at byte 8 for QUIC Initial."
     },
     {
@@ -707,10 +1701,31 @@
       "requires_empty_tcp": false,
       "init_preset": null,
       "blobs": [],
-      "wf_parts": ["discord_media"],
-      "filter_l7": ["discord"],
+      "wf_parts": [
+        "discord_media"
+      ],
+      "filter_l7": [
+        "discord"
+      ],
       "default_ports": [],
-      "steps": [{ "payload": ["discord_ip_discovery"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "0x00000000000000000000000000000000", "repeats": "2" } }] }],
+      "steps": [
+        {
+          "payload": [
+            "discord_ip_discovery"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "0x00000000000000000000000000000000",
+                "repeats": "2"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "Discord voice media IP discovery decoy (preset2_example.cmd)."
     },
     {
@@ -723,10 +1738,31 @@
       "requires_empty_tcp": false,
       "init_preset": null,
       "blobs": [],
-      "wf_parts": ["stun"],
-      "filter_l7": ["stun"],
+      "wf_parts": [
+        "stun"
+      ],
+      "filter_l7": [
+        "stun"
+      ],
       "default_ports": [],
-      "steps": [{ "payload": ["stun"], "out_range": "-d10", "in_range": null, "actions": [{ "func": "fake", "params": { "blob": "0x00000000000000000000000000000000", "repeats": "2" } }] }],
+      "steps": [
+        {
+          "payload": [
+            "stun"
+          ],
+          "out_range": "-d10",
+          "in_range": null,
+          "actions": [
+            {
+              "func": "fake",
+              "params": {
+                "blob": "0x00000000000000000000000000000000",
+                "repeats": "2"
+              }
+            }
+          ]
+        }
+      ],
       "notes": "STUN Binding Request decoy for WebRTC/Discord/Telegram/WhatsApp voice calls."
     }
   ]

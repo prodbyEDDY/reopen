@@ -21,3 +21,6 @@ apps/desktop/src-tauri/resources/bin/
 Thumbs.db
 .env
 .env.local
+
+# TypeScript incremental build cache
+*.tsbuildinfo

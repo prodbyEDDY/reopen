@@ -12,11 +12,13 @@ import {
 } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useTranslation } from 'react-i18next';
-import { useAppStore, CatalogService, ServiceRoute } from '@/store/useAppStore';
-import { StatusBadge, BadgeVariant } from '@/components/StatusBadge';
+import { useAppStore, CatalogService, CustomDomainEntry, ServiceRoute } from '@/store/useAppStore';
+import { StatusBadge } from '@/components/StatusBadge';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
 import { ServiceIcon } from '@/components/ServiceIcon';
 import { formatRelativeTime } from '@/i18n';
+import { badgeForState, byPinRank, getEffectiveCountry, getUncheckedServiceIds } from '@/lib/status';
+import type { ServiceRuntimeStatus, ServiceState } from '@/types';
 
 const CATEGORIES = [
   { id: 'all', key: 'services.catAll' },
@@ -33,24 +35,47 @@ const CATEGORIES = [
 
 type FlatRow =
   | { kind: 'section'; id: string; title: string }
-  | { kind: 'service'; id: string; svc: CatalogService }
-  | { kind: 'custom'; id: string; domain: string };
+  | { kind: 'service'; id: string; svc: CatalogService; rt: ServiceRuntimeStatus }
+  | { kind: 'custom'; id: string; entry: CustomDomainEntry };
+
+type SectionKey = 'blocked' | 'working' | 'needVpn' | 'direct' | 'unchecked' | 'off';
+
+const SECTION_ORDER: { key: SectionKey; titleKey: string }[] = [
+  { key: 'blocked', titleKey: 'services.secBlocked' },
+  { key: 'working', titleKey: 'services.secWorking' },
+  { key: 'needVpn', titleKey: 'services.secNeedVpn' },
+  { key: 'direct', titleKey: 'services.secDirect' },
+  { key: 'unchecked', titleKey: 'services.secUnchecked' },
+  { key: 'off', titleKey: 'services.secOff' },
+];
+
+/** Groups by the state/route the service reports; nothing is recomputed here. */
+function sectionOf(state: ServiceState, route: ServiceRoute): SectionKey {
+  if (state === 'disabled') return 'off';
+  if (state === 'failed') return 'blocked';
+  if (state === 'need_vpn' || state === 'geo_block' || route === 'vpn') return 'needVpn';
+  if (state === 'direct' || route === 'direct') return 'direct';
+  if (state === 'ok') return 'working';
+  return 'unchecked';
+}
+
+const domainKey = (domain: string) => `domain:${domain}`;
 
 export const ServicesScreen: React.FC = () => {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('ru') ? 'ru' : 'en';
-  const {
-    status,
-    catalog,
-    lastError,
-    startScan,
-    setServiceRoute,
-    setServiceEnabled,
-    setServicePinned,
-    addCustomDomain,
-    removeCustomDomain,
-    setActiveTab,
-  } = useAppStore();
+  const status = useAppStore((s) => s.status);
+  const catalog = useAppStore((s) => s.catalog);
+  const lastError = useAppStore((s) => s.lastError);
+  const busy = useAppStore((s) => s.busy);
+  const startScan = useAppStore((s) => s.startScan);
+  const setServiceRoute = useAppStore((s) => s.setServiceRoute);
+  const setServiceEnabled = useAppStore((s) => s.setServiceEnabled);
+  const setServicePinned = useAppStore((s) => s.setServicePinned);
+  const addCustomDomain = useAppStore((s) => s.addCustomDomain);
+  const removeCustomDomain = useAppStore((s) => s.removeCustomDomain);
+  const clearDomainError = useAppStore((s) => s.clearDomainError);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
 
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string>('all');
@@ -59,14 +84,23 @@ export const ServicesScreen: React.FC = () => {
   const addInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const effectiveCountry = status.settings.country_override || status.network.country_code || 'VN';
-  const countryName = t(`countries.${effectiveCountry}`, { defaultValue: effectiveCountry });
+  const country = getEffectiveCountry(status);
+  const countryName = country ? t(`countries.${country}`, { defaultValue: country }) : null;
+  const scanBusy = Boolean(busy.scan) || status.scanning;
+  const uncheckedCount = useMemo(
+    () => (status.scanning ? 0 : getUncheckedServiceIds(status, catalog).length),
+    [status, catalog],
+  );
 
+  // Catalog entries the service knows about, relevant to the network's country (or enabled by
+  // the user); searching looks through the whole catalog.
   const filteredServices = useMemo(() => {
     const q = query.trim().toLowerCase();
     return catalog
       .filter((svc) => {
-        if (!svc.regions[effectiveCountry] && !q) return false;
+        const rt = status.services[svc.id];
+        if (!rt) return false;
+        if (!q && country && !svc.regions[country] && !rt.enabled) return false;
         if (category !== 'all' && svc.category !== category) return false;
         if (!q) return true;
         return (
@@ -75,47 +109,40 @@ export const ServicesScreen: React.FC = () => {
           svc.domains.some((d) => d.toLowerCase().includes(q))
         );
       })
-      .sort((a, b) => (a.regions[effectiveCountry]?.pinRank ?? 999) - (b.regions[effectiveCountry]?.pinRank ?? 999));
-  }, [catalog, effectiveCountry, category, query]);
+      .sort(byPinRank(country));
+  }, [catalog, status.services, country, category, query]);
+
+  const customDomains = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (category !== 'all') return [];
+    return status.custom_domains.filter((d) => !q || d.domain.includes(q));
+  }, [status.custom_domains, category, query]);
 
   const flatRows = useMemo<FlatRow[]>(() => {
-    const blocked: CatalogService[] = [];
-    const working: CatalogService[] = [];
-    const needVpn: CatalogService[] = [];
-    const direct: CatalogService[] = [];
-
+    const groups: Record<SectionKey, FlatRow[]> = {
+      blocked: [],
+      working: [],
+      needVpn: [],
+      direct: [],
+      unchecked: [],
+      off: [],
+    };
     for (const svc of filteredServices) {
       const rt = status.services[svc.id];
-      const st = rt?.state ?? 'waiting';
-      if (st === 'failed') blocked.push(svc);
-      else if (st === 'need_vpn' || st === 'geo_block' || rt?.route === 'vpn') needVpn.push(svc);
-      else if (st === 'direct' || rt?.route === 'direct') direct.push(svc);
-      else working.push(svc);
+      groups[sectionOf(rt.state, rt.route)].push({ kind: 'service', id: svc.id, svc, rt });
     }
-
     const out: FlatRow[] = [];
-    if (blocked.length > 0) {
-      out.push({ kind: 'section', id: 'sec-blocked', title: t('services.secBlocked', { count: blocked.length }) });
-      blocked.forEach((svc) => out.push({ kind: 'service', id: svc.id, svc }));
+    for (const { key, titleKey } of SECTION_ORDER) {
+      if (groups[key].length === 0) continue;
+      out.push({ kind: 'section', id: `sec-${key}`, title: t(titleKey, { count: groups[key].length }) });
+      out.push(...groups[key]);
     }
-    if (working.length > 0) {
-      out.push({ kind: 'section', id: 'sec-working', title: t('services.secWorking', { count: working.length }) });
-      working.forEach((svc) => out.push({ kind: 'service', id: svc.id, svc }));
-    }
-    if (needVpn.length > 0) {
-      out.push({ kind: 'section', id: 'sec-vpn', title: t('services.secNeedVpn', { count: needVpn.length }) });
-      needVpn.forEach((svc) => out.push({ kind: 'service', id: svc.id, svc }));
-    }
-    if (direct.length > 0) {
-      out.push({ kind: 'section', id: 'sec-direct', title: t('services.secDirect', { count: direct.length }) });
-      direct.forEach((svc) => out.push({ kind: 'service', id: svc.id, svc }));
-    }
-    if (status.custom_domains.length > 0) {
-      out.push({ kind: 'section', id: 'sec-custom', title: `${t('services.addSite')} (${status.custom_domains.length})` });
-      status.custom_domains.forEach((d) => out.push({ kind: 'custom', id: `custom-${d.domain}`, domain: d.domain }));
+    if (customDomains.length > 0) {
+      out.push({ kind: 'section', id: 'sec-custom', title: t('services.secCustom', { count: customDomains.length }) });
+      customDomains.forEach((entry) => out.push({ kind: 'custom', id: domainKey(entry.domain), entry }));
     }
     return out;
-  }, [filteredServices, status.services, status.custom_domains, t]);
+  }, [filteredServices, customDomains, status.services, t]);
 
   const virtualizer = useVirtualizer({
     count: flatRows.length,
@@ -124,7 +151,7 @@ export const ServicesScreen: React.FC = () => {
       const row = flatRows[index];
       if (!row) return 46;
       if (row.kind === 'section') return 30;
-      if (row.kind === 'service' && expandedId === row.svc.id) return 154;
+      if (expandedId === row.id) return 154;
       return 48;
     },
     overscan: 8,
@@ -137,8 +164,114 @@ export const ServicesScreen: React.FC = () => {
   const handleAddDomain = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDomain.trim()) return;
-    await addCustomDomain(newDomain);
-    setNewDomain('');
+    // Keep what the user typed if the service rejected it.
+    if (await addCustomDomain(newDomain)) setNewDomain('');
+  };
+
+  const renderRouteSelector = (id: string, route: ServiceRoute, disabled: boolean) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('services.routeLabel')}</span>
+      <div
+        role="radiogroup"
+        aria-label={t('services.routeLabel')}
+        style={{
+          display: 'inline-flex',
+          gap: 2,
+          padding: 2,
+          borderRadius: 'var(--radius-sm)',
+          background: '#15161A',
+        }}
+      >
+        {(
+          [
+            ['bypass', 'services.routeBypass'],
+            ['vpn', 'services.routeVpn'],
+            ['direct', 'services.routeDirect'],
+          ] as const
+        ).map(([rVal, rKey]) => {
+          const active = route === rVal;
+          return (
+            <button
+              key={rVal}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={disabled}
+              onClick={() => {
+                if (!active) void setServiceRoute(id, rVal);
+              }}
+              style={{
+                padding: '3px 10px',
+                borderRadius: 4,
+                background: active ? '#23252C' : 'transparent',
+                color: active ? 'var(--text-primary)' : 'var(--text-tertiary)',
+                fontSize: 11,
+                fontWeight: active ? 500 : 400,
+              }}
+            >
+              {t(rKey)}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const renderCheckedLine = (strategyId: string | null | undefined, lastChecked: string | null | undefined) => {
+    const ago = lastChecked ? formatRelativeTime(lastChecked, lang) : null;
+    if (strategyId) return t('services.methodLabel', { method: strategyId, ago: ago ?? '—' });
+    if (ago) return t('services.checkedLabel', { ago });
+    return t('services.neverChecked');
+  };
+
+  const recheckButton = (scanId: string) => (
+    <button
+      type="button"
+      disabled={scanBusy}
+      onClick={() => startScan('single', 'deep', scanId)}
+      style={{
+        height: 28,
+        padding: '0 10px',
+        borderRadius: 'var(--radius-sm)',
+        background: 'var(--bg-elevated)',
+        color: 'var(--text-secondary)',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        fontSize: 12,
+        fontWeight: 500,
+        flexShrink: 0,
+      }}
+    >
+      <RefreshCw size={11} strokeWidth={1.6} />
+      <span>{t('services.repick')}</span>
+    </button>
+  );
+
+  const detailsToggle = (rowId: string, isExpanded: boolean) => (
+    <button
+      type="button"
+      aria-expanded={isExpanded}
+      onClick={() => setExpandedId(isExpanded ? null : rowId)}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        fontSize: 12,
+        color: 'var(--text-tertiary)',
+      }}
+    >
+      <span>{isExpanded ? t('services.hide') : t('services.details')}</span>
+      {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+    </button>
+  );
+
+  const drawerStyle: React.CSSProperties = {
+    padding: '11px 14px 13px 52px',
+    background: 'var(--bg-drawer)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
   };
 
   return (
@@ -150,13 +283,26 @@ export const ServicesScreen: React.FC = () => {
             {t('services.title')}
           </h1>
           <span style={{ fontSize: 12, color: 'var(--text-tertiary)', paddingBottom: 2 }}>
-            {t('services.catalogCount', { count: filteredServices.length, country: countryName })}
+            {countryName
+              ? t('services.catalogCount', { count: filteredServices.length, country: countryName })
+              : t('services.catalogCountAll', { count: filteredServices.length })}
           </span>
+          {uncheckedCount > 0 && (
+            <button
+              type="button"
+              disabled={scanBusy}
+              onClick={() => startScan('full', 'fast')}
+              style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary)', paddingBottom: 2 }}
+            >
+              · {t('services.checkUnchecked', { count: uncheckedCount })}
+            </button>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
             type="button"
+            disabled={scanBusy}
             onClick={() => startScan('full', 'fast')}
             style={{
               height: 32,
@@ -235,6 +381,7 @@ export const ServicesScreen: React.FC = () => {
               <button
                 key={c.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setCategory(c.id)}
                 style={{
                   height: 26,
@@ -290,93 +437,110 @@ export const ServicesScreen: React.FC = () => {
                 );
               }
 
+              const isExpanded = expandedId === row.id;
+              const rowWrapStyle: React.CSSProperties = {
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${vItem.start}px)`,
+                paddingBottom: 2,
+              };
+
               if (row.kind === 'custom') {
+                const d = row.entry;
+                const key = domainKey(d.domain);
+                const rowBusy = Boolean(busy[`service:${key}`]);
+                const badge = badgeForState(d.state);
                 return (
-                  <div
-                    key={row.id}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      transform: `translateY(${vItem.start}px)`,
-                      paddingBottom: 2,
-                    }}
-                  >
-                    <div
-                      style={{
-                        height: 46,
-                        padding: '0 14px',
-                        borderRadius: 'var(--radius-sm)',
-                        background: 'var(--bg-surface)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 500 }}>
-                        <Globe size={14} strokeWidth={1.5} color="var(--text-secondary)" />
-                        <span>{row.domain}</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => removeCustomDomain(row.domain)}
-                        aria-label={t('services.removeCustom')}
-                        style={{ color: 'var(--text-tertiary)', padding: 6 }}
+                  <div key={row.id} data-index={vItem.index} ref={virtualizer.measureElement} style={rowWrapStyle}>
+                    <div style={{ borderRadius: 'var(--radius-sm)', overflow: 'hidden', background: 'var(--bg-surface)' }}>
+                      <div
+                        style={{
+                          height: 46,
+                          padding: '0 14px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                        }}
                       >
-                        <Trash2 size={14} strokeWidth={1.5} />
-                      </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                          <span
+                            style={{
+                              width: 28,
+                              height: 28,
+                              borderRadius: 'var(--radius-sm)',
+                              background: 'var(--bg-elevated)',
+                              color: d.enabled ? '#D8DCE2' : 'var(--text-tertiary)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Globe size={14} strokeWidth={1.5} />
+                          </span>
+                          <span
+                            style={{
+                              minWidth: 118,
+                              maxWidth: 220,
+                              fontSize: 13,
+                              fontWeight: 500,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {d.domain}
+                          </span>
+                          <StatusBadge variant={badge.variant} label={t(badge.labelKey)} />
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          {detailsToggle(row.id, isExpanded)}
+                          <button
+                            type="button"
+                            disabled={rowBusy}
+                            onClick={() => removeCustomDomain(d.domain)}
+                            aria-label={t('services.removeCustom', { domain: d.domain })}
+                            title={t('services.removeCustom', { domain: d.domain })}
+                            style={{ color: 'var(--text-tertiary)', padding: 4 }}
+                          >
+                            <Trash2 size={13} strokeWidth={1.5} />
+                          </button>
+                          <ToggleSwitch
+                            checked={d.enabled}
+                            disabled={rowBusy}
+                            onChange={(v) => setServiceEnabled(key, v)}
+                            ariaLabel={d.domain}
+                          />
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div style={drawerStyle}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                              {renderCheckedLine(d.strategy_id, null)}
+                            </span>
+                            {d.enabled && d.route !== 'direct' && recheckButton(key)}
+                          </div>
+                          {renderRouteSelector(key, d.route, rowBusy)}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
               }
 
-              const svc = row.svc;
-              const rt = status.services[svc.id];
-              const st = rt?.state ?? 'waiting';
-              const route: ServiceRoute = rt?.route ?? 'bypass';
-              const isExpanded = expandedId === svc.id;
-              const isVpnOnly = st === 'need_vpn' || st === 'geo_block';
-
-              let badgeVar: BadgeVariant = 'idle';
-              let badgeLbl = t('badges.waiting');
-              if (st === 'ok') {
-                badgeVar = 'ok';
-                badgeLbl = t('badges.working');
-              } else if (st === 'scanning') {
-                badgeVar = 'scan';
-                badgeLbl = t('badges.scanning');
-              } else if (st === 'need_vpn') {
-                badgeVar = 'vpn';
-                badgeLbl = t('badges.needVpn');
-              } else if (st === 'geo_block') {
-                badgeVar = 'vpn';
-                badgeLbl = t('badges.geoVpn');
-              } else if (st === 'failed') {
-                badgeVar = 'err';
-                badgeLbl = t('badges.failed');
-              } else if (st === 'direct') {
-                badgeVar = 'idle';
-                badgeLbl = t('badges.direct');
-              } else if (st === 'disabled') {
-                badgeVar = 'idle';
-                badgeLbl = t('badges.off');
-              }
+              const { svc, rt } = row;
+              const rowBusy = Boolean(busy[`service:${svc.id}`]);
+              const pinBusy = Boolean(busy[`pin:${svc.id}`]);
+              const isVpnOnly = rt.state === 'need_vpn' || rt.state === 'geo_block';
+              const badge = badgeForState(rt.state);
 
               return (
-                <div
-                  key={row.id}
-                  data-index={vItem.index}
-                  ref={virtualizer.measureElement}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    transform: `translateY(${vItem.start}px)`,
-                    paddingBottom: 2,
-                  }}
-                >
+                <div key={row.id} data-index={vItem.index} ref={virtualizer.measureElement} style={rowWrapStyle}>
                   <div
                     style={{
                       borderRadius: 'var(--radius-sm)',
@@ -400,7 +564,7 @@ export const ServicesScreen: React.FC = () => {
                             height: 28,
                             borderRadius: 'var(--radius-sm)',
                             background: 'var(--bg-elevated)',
-                            color: rt?.enabled ? '#D8DCE2' : 'var(--text-tertiary)',
+                            color: rt.enabled ? '#D8DCE2' : 'var(--text-tertiary)',
                             display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -422,39 +586,28 @@ export const ServicesScreen: React.FC = () => {
                         >
                           {svc.name[lang]}
                         </span>
-                        <StatusBadge variant={badgeVar} label={badgeLbl} />
+                        <StatusBadge variant={badge.variant} label={t(badge.labelKey)} />
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <button
-                          type="button"
-                          onClick={() => setExpandedId(isExpanded ? null : svc.id)}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            fontSize: 12,
-                            color: 'var(--text-tertiary)',
-                          }}
-                        >
-                          <span>{isExpanded ? t('services.hide') : t('services.details')}</span>
-                          {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                        </button>
+                        {detailsToggle(row.id, isExpanded)}
 
                         <button
                           type="button"
-                          aria-label={rt?.pinned ? t('services.unpinTooltip') : t('services.pinTooltip')}
-                          title={rt?.pinned ? t('services.unpinTooltip') : t('services.pinTooltip')}
-                          onClick={() => setServicePinned(svc.id, !rt?.pinned)}
+                          disabled={pinBusy}
+                          aria-pressed={rt.pinned}
+                          aria-label={rt.pinned ? t('services.unpinTooltip') : t('services.pinTooltip')}
+                          title={rt.pinned ? t('services.unpinTooltip') : t('services.pinTooltip')}
+                          onClick={() => setServicePinned(svc.id, !rt.pinned)}
                           style={{
-                            color: rt?.pinned ? 'var(--text-primary)' : '#3A3E47',
+                            color: rt.pinned ? 'var(--text-primary)' : '#3A3E47',
                             padding: 4,
                           }}
                         >
                           <Pin size={13} strokeWidth={1.6} />
                         </button>
 
-                        {isVpnOnly ? (
+                        {isVpnOnly && rt.enabled ? (
                           <button
                             type="button"
                             onClick={() => setActiveTab('vpn')}
@@ -469,7 +622,8 @@ export const ServicesScreen: React.FC = () => {
                           </button>
                         ) : (
                           <ToggleSwitch
-                            checked={Boolean(rt?.enabled)}
+                            checked={rt.enabled}
+                            disabled={rowBusy}
                             onChange={(v) => setServiceEnabled(svc.id, v)}
                             ariaLabel={svc.name[lang]}
                           />
@@ -479,91 +633,21 @@ export const ServicesScreen: React.FC = () => {
 
                     {/* Secondary Technical Layer ("Подробнее") */}
                     {isExpanded && (
-                      <div
-                        style={{
-                          padding: '11px 14px 13px 52px',
-                          background: 'var(--bg-drawer)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 10,
-                        }}
-                      >
+                      <div style={drawerStyle}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12 }}>
                             <span style={{ color: 'var(--text-secondary)' }}>
-                              {t('services.methodLabel', {
-                                method: rt?.strategy_id ?? 'auto',
-                                ago: rt?.last_checked ? formatRelativeTime(rt.last_checked, lang) : '—',
-                              })}
+                              {renderCheckedLine(rt.strategy_id, rt.last_checked)}
                             </span>
                             <span style={{ color: 'var(--text-tertiary)' }}>
                               {t('services.domainsLabel', { domains: svc.domains.slice(0, 3).join(', ') })}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => startScan('single', 'deep', svc.id)}
-                            style={{
-                              height: 28,
-                              padding: '0 10px',
-                              borderRadius: 'var(--radius-sm)',
-                              background: 'var(--bg-elevated)',
-                              color: 'var(--text-secondary)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              fontSize: 12,
-                              fontWeight: 500,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <RefreshCw size={11} strokeWidth={1.6} />
-                            <span>{t('services.repick')}</span>
-                          </button>
+                          {rt.enabled && rt.route !== 'direct' && recheckButton(svc.id)}
                         </div>
 
                         {/* Route selector: Bypass / VPN / Direct */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                            {t('services.routeLabel')}
-                          </span>
-                          <div
-                            style={{
-                              display: 'inline-flex',
-                              gap: 2,
-                              padding: 2,
-                              borderRadius: 'var(--radius-sm)',
-                              background: '#15161A',
-                            }}
-                          >
-                            {(
-                              [
-                                ['bypass', 'services.routeBypass'],
-                                ['vpn', 'services.routeVpn'],
-                                ['direct', 'services.routeDirect'],
-                              ] as const
-                            ).map(([rVal, rKey]) => {
-                              const active = route === rVal;
-                              return (
-                                <button
-                                  key={rVal}
-                                  type="button"
-                                  onClick={() => setServiceRoute(svc.id, rVal)}
-                                  style={{
-                                    padding: '3px 10px',
-                                    borderRadius: 4,
-                                    background: active ? '#23252C' : 'transparent',
-                                    color: active ? 'var(--text-primary)' : 'var(--text-tertiary)',
-                                    fontSize: 11,
-                                    fontWeight: active ? 500 : 400,
-                                  }}
-                                >
-                                  {t(rKey)}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
+                        {renderRouteSelector(svc.id, rt.route, rowBusy)}
                       </div>
                     )}
                   </div>
@@ -575,55 +659,67 @@ export const ServicesScreen: React.FC = () => {
       </div>
 
       {/* Quick Add Domain Bar (1px input border kept intentionally) */}
-      <form
-        onSubmit={handleAddDomain}
-        style={{
-          height: 44,
-          padding: '0 8px 0 14px',
-          borderRadius: 'var(--radius-md)',
-          background: '#0B0C0E',
-          border: `1px solid ${lastError === 'INVALID_DOMAIN' ? 'var(--badge-err-text)' : 'var(--border-subtle)'}`,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
-          <Globe size={14} strokeWidth={1.5} color="var(--text-tertiary)" />
-          <input
-            ref={addInputRef}
-            type="text"
-            value={newDomain}
-            onChange={(e) => setNewDomain(e.target.value)}
-            placeholder={t('services.quickAddPlaceholder')}
-            aria-label={t('services.addSite')}
-            style={{
-              flex: 1,
-              background: 'transparent',
-              border: 'none',
-              outline: 'none',
-              fontSize: 12,
-              color: 'var(--text-primary)',
-            }}
-          />
-        </div>
-        <button
-          type="submit"
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
+        {lastError && (
+          <div id="add-domain-error" role="alert" style={{ fontSize: 12, color: 'var(--badge-err-text)' }}>
+            {t(`errors.${lastError}`)}
+          </div>
+        )}
+        <form
+          onSubmit={handleAddDomain}
           style={{
-            height: 28,
-            padding: '0 12px',
-            borderRadius: 'var(--radius-sm)',
-            background: 'var(--bg-elevated)',
-            color: 'var(--text-secondary)',
-            fontSize: 12,
-            fontWeight: 500,
+            height: 44,
+            padding: '0 8px 0 14px',
+            borderRadius: 'var(--radius-md)',
+            background: '#0B0C0E',
+            border: `1px solid ${lastError ? 'var(--badge-err-text)' : 'var(--border-subtle)'}`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
           }}
         >
-          {t('services.quickAddSubmit')}
-        </button>
-      </form>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
+            <Globe size={14} strokeWidth={1.5} color="var(--text-tertiary)" />
+            <input
+              ref={addInputRef}
+              type="text"
+              value={newDomain}
+              onChange={(e) => {
+                setNewDomain(e.target.value);
+                if (lastError) clearDomainError();
+              }}
+              placeholder={t('services.quickAddPlaceholder')}
+              aria-label={t('services.addSite')}
+              aria-invalid={Boolean(lastError)}
+              aria-describedby={lastError ? 'add-domain-error' : undefined}
+              style={{
+                flex: 1,
+                background: 'transparent',
+                border: 'none',
+                outline: 'none',
+                fontSize: 12,
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={Boolean(busy.domain)}
+            style={{
+              height: 28,
+              padding: '0 12px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--bg-elevated)',
+              color: 'var(--text-secondary)',
+              fontSize: 12,
+              fontWeight: 500,
+            }}
+          >
+            {t('services.quickAddSubmit')}
+          </button>
+        </form>
+      </div>
     </div>
   );
 };

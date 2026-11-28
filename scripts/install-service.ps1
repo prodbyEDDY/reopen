@@ -1,49 +1,30 @@
-﻿<#
+<#
 .SYNOPSIS
-  Installs and starts ReopenService (requires Administrator — run manually by the user).
-  Records the installing user's SID so the named pipe \\.\pipe\reopen grants access only to
-  SYSTEM, Administrators, and this user (Section 3.3).
+  Dev install of ReopenService without the NSIS installer (run as Administrator, manually).
+  Copies the release service binary + runtime files (resources\bin) into Program Files\Reopen
+  and lets the service register itself (`reopen-service.exe --install`).
+.NOTES
+  Build first:  cargo build --release -p reopen-service ;  .\resources\fetch.ps1
 #>
 #Requires -RunAsAdministrator
 param(
-    [string]$InstallDir = "C:\Program Files\Reopen",
-    [string]$ServiceBinary = "$PSScriptRoot\..\target\release\reopen-service.exe",
-    [string]$ResourcesBin = "$PSScriptRoot\..\resources\bin"
+    [string]$InstallDir = "$env:ProgramFiles\Reopen"
 )
-
 $ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+$ServiceBinary = Join-Path $Root "target\release\reopen-service.exe"
+$ResourcesBin = Join-Path $Root "resources\bin"
+if (-not (Test-Path $ServiceBinary)) { throw "Build first: cargo build --release -p reopen-service" }
+if (-not (Test-Path (Join-Path $ResourcesBin "winws2\winws2.exe"))) { throw "Fetch runtime files first: .\resources\fetch.ps1" }
 
-if (-not (Test-Path $ServiceBinary)) {
-    throw "Service binary not found at $ServiceBinary. Build first: cargo build --release -p reopen-service"
-}
-
-$CurrentUserSid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
-Write-Host "Installing ReopenService into $InstallDir (interactive SID: $CurrentUserSid)..."
+$existing = Join-Path $InstallDir "reopen-service.exe"
+if (Test-Path $existing) { & $existing --stop | Out-Null }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-New-Item -ItemType Directory -Force -Path "C:\ProgramData\Reopen\hostlists" | Out-Null
-New-Item -ItemType Directory -Force -Path "C:\ProgramData\Reopen\logs" | Out-Null
+Copy-Item -Path $ServiceBinary -Destination $existing -Force
+Copy-Item -Path (Join-Path $ResourcesBin "*") -Destination $InstallDir -Recurse -Force
 
-# Lock down ProgramData\Reopen ACL to SYSTEM + Administrators
-icacls "C:\ProgramData\Reopen" /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" | Out-Null
-[System.IO.File]::WriteAllText("C:\ProgramData\Reopen\owner.sid", $CurrentUserSid)
-
-Copy-Item -Path $ServiceBinary -Destination (Join-Path $InstallDir "reopen-service.exe") -Force
-if (Test-Path $ResourcesBin) {
-    Copy-Item -Path (Join-Path $ResourcesBin "*") -Destination $InstallDir -Recurse -Force
-}
-
-$existing = Get-Service -Name "ReopenService" -ErrorAction SilentlyContinue
-if ($existing) {
-    Stop-Service -Name "ReopenService" -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 1
-    sc.exe delete ReopenService | Out-Null
-    Start-Sleep -Seconds 1
-}
-
-$binArg = "`"$InstallDir\reopen-service.exe`""
-sc.exe create ReopenService binPath= $binArg start= delayed-auto DisplayName= "Reopen Network Service" | Out-Null
-sc.exe description ReopenService "Reopen local DPI bypass and VPN routing service" | Out-Null
-sc.exe start ReopenService | Out-Null
-
-Write-Host "ReopenService installed and started."
+# Owner SID = the user who launched the elevated shell (same account in the usual UAC case).
+& $existing --install
+if ($LASTEXITCODE -ne 0) { throw "reopen-service --install failed ($LASTEXITCODE)" }
+Write-Host "ReopenService installed and running from $InstallDir"

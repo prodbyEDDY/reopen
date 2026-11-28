@@ -1,18 +1,66 @@
 pub mod acl;
+pub mod dnsprobe;
 pub mod dpapi;
+pub mod engine;
+pub mod netcfg;
+pub mod paths;
 pub mod pipe_server;
+pub mod procs;
+#[cfg(windows)]
+pub mod setup;
+pub mod state;
 pub mod supervisor;
 
 use reopen_ipc::PIPE_NAME;
-use std::path::Path;
+use std::sync::Arc;
 use tracing::info;
 
-fn load_owner_sid() -> Option<String> {
-    let path = Path::new(r"C:\ProgramData\Reopen\owner.sid");
-    std::fs::read_to_string(path)
+fn load_owner_sid(paths: &paths::Paths) -> Option<String> {
+    std::fs::read_to_string(paths.owner_sid_file())
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// Shared service body for SCM and `--console` modes: start engine, watchers and pipe server,
+/// and on stop bring the system back (kill children, restore DNS).
+async fn run_service(stop: impl std::future::Future<Output = ()>) {
+    let paths = paths::Paths::detect();
+    let owner_sid = load_owner_sid(&paths);
+    info!(
+        "ReopenService starting (install_dir={}, data_dir={})",
+        paths.install_dir.display(),
+        paths.data_dir.display()
+    );
+    let store = pipe_server::ServiceStateStore::open(paths);
+    let engine = Arc::clone(&store.engine);
+    // Startup (DNS recovery, network detection, restoring bypass/VPN) runs alongside the pipe
+    // so a stop request from SCM is honoured immediately, not after startup finishes.
+    let startup = {
+        let (e, s) = (Arc::clone(&engine), Arc::clone(&store));
+        tokio::spawn(async move { e.startup(&s).await })
+    };
+
+    let watcher_store = Arc::clone(&store);
+    let watchers = tokio::spawn(async move {
+        supervisor::run_background_watchers(watcher_store).await;
+    });
+    let pipe_store = Arc::clone(&store);
+    tokio::select! {
+        res = pipe_server::run_named_pipe_server(PIPE_NAME, owner_sid.as_deref(), pipe_store) => {
+            if let Err(e) = res {
+                tracing::error!("Pipe server exited: {e}");
+            }
+        },
+        _ = stop => {
+            info!("ReopenService stop requested — shutting down cleanly");
+        }
+    }
+    store.scan_cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    startup.abort();
+    watchers.abort();
+    engine.shutdown().await;
+    info!("ReopenService stopped; DNS restored and child processes terminated");
 }
 
 #[cfg(windows)]
@@ -70,21 +118,20 @@ mod win_svc {
             process_id: None,
         });
 
-        let store = pipe_server::ServiceStateStore::new();
-        let owner_sid = load_owner_sid();
-
-        rt.block_on(async move {
-            let watcher_store = std::sync::Arc::clone(&store);
-            tokio::spawn(async move {
-                supervisor::run_background_watchers(watcher_store).await;
+        let stop_handle = status_handle;
+        rt.block_on(run_service(async move {
+            let _ = stop_rx.await;
+            // Tell SCM we are stopping: restoring DNS and killing children can take a few seconds.
+            let _ = stop_handle.set_service_status(ServiceStatus {
+                service_type: ServiceType::OWN_PROCESS,
+                current_state: ServiceState::StopPending,
+                controls_accepted: ServiceControlAccept::empty(),
+                exit_code: ServiceExitCode::Win32(0),
+                checkpoint: 1,
+                wait_hint: Duration::from_secs(20),
+                process_id: None,
             });
-            tokio::select! {
-                _ = pipe_server::run_named_pipe_server(PIPE_NAME, owner_sid.as_deref(), store) => {},
-                _ = stop_rx => {
-                    info!("ReopenService stop requested — shutting down cleanly");
-                }
-            }
-        });
+        }));
 
         let _ = status_handle.set_service_status(ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,
@@ -98,28 +145,80 @@ mod win_svc {
     }
 }
 
-fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+/// In service mode logs go to `%ProgramData%\Reopen\logs\service.log` (messages are already
+/// redacted by `log_redacted`; the file is truncated when it grows past 5 MB).
+fn init_logging(to_file: bool) {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    if to_file {
+        let dir = paths::Paths::detect().logs_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("service.log");
+        let too_big = std::fs::metadata(&path).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false);
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(!too_big)
+            .write(true)
+            .truncate(too_big)
+            .open(&path);
+        if let Ok(file) = file {
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(file))
+                .init();
+            return;
+        }
+    }
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+}
 
-    let console_mode = std::env::args().any(|a| a == "--console");
+fn main() {
+    // One process-wide TLS provider (aws-lc, with post-quantum key exchange available).
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let args: Vec<String> = std::env::args().collect();
+    let cli_mode = args.iter().any(|a| {
+        matches!(a.as_str(), "--console" | "--install" | "--repair" | "--uninstall" | "--stop")
+    });
+    init_logging(!cli_mode);
+    #[cfg(windows)]
+    {
+        let action = if args.iter().any(|a| a == "--install" || a == "--repair") {
+            Some(setup::install(setup::owner_sid_arg(&args)))
+        } else if args.iter().any(|a| a == "--uninstall") {
+            Some(setup::uninstall())
+        } else if args.iter().any(|a| a == "--stop") {
+            Some(setup::stop())
+        } else {
+            None
+        };
+        if let Some(res) = action {
+            match res {
+                Ok(()) => {
+                    info!("done");
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    tracing::error!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+    let console_mode = args.iter().any(|a| a == "--console");
+    #[cfg(windows)]
+    if console_mode && setup::service_running() {
+        tracing::error!(
+            "ReopenService is installed and running; stop it first (it owns DNS and the bypass)."
+        );
+        std::process::exit(2);
+    }
     if console_mode {
         info!("Running ReopenService in foreground --console mode");
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let store = pipe_server::ServiceStateStore::new();
-        let owner_sid = load_owner_sid();
-        #[cfg(windows)]
-        rt.block_on(async move {
-            if let Err(e) =
-                pipe_server::run_named_pipe_server(PIPE_NAME, owner_sid.as_deref(), store).await
-            {
-                tracing::error!("Pipe server exited: {e}");
-            }
-        });
+        rt.block_on(run_service(async {
+            let _ = tokio::signal::ctrl_c().await;
+        }));
         return;
     }
 

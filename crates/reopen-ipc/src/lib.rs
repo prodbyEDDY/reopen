@@ -175,6 +175,7 @@ pub struct ConflictProcess {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub autostart: bool,
     pub auto_check: bool,
@@ -227,6 +228,14 @@ pub struct SystemStatus {
     pub settings: AppSettings,
     pub app_version: String,
     pub catalog_version: String,
+    /// Why the bypass engine is not running although it should (e.g. `binary_missing`,
+    /// `integrity_failed`, `driver_failed`, `winws2_crashed`, `dns_failed`).
+    #[serde(default)]
+    pub bypass_error: Option<String>,
+    /// Why the VPN is not running although it should (`binary_missing`, `no_servers`,
+    /// `config_failed`, `vpn_start_failed`, `vpn_crashed`).
+    #[serde(default)]
+    pub vpn_error: Option<String>,
 }
 
 /// Strictly fixed JSON-RPC method set (Section 3.3 & 3.4).
