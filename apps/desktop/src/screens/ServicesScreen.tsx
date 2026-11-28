@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Radar,
   Plus,
@@ -124,11 +124,15 @@ export const ServicesScreen: React.FC = () => {
       const row = flatRows[index];
       if (!row) return 46;
       if (row.kind === 'section') return 30;
-      if (row.kind === 'service' && expandedId === row.svc.id) return 146;
+      if (row.kind === 'service' && expandedId === row.svc.id) return 154;
       return 48;
     },
     overscan: 8,
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [expandedId, flatRows.length, virtualizer]);
 
   const handleAddDomain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,7 +228,7 @@ export const ServicesScreen: React.FC = () => {
           />
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
           {CATEGORIES.map((c) => {
             const active = category === c.id;
             return (
@@ -233,12 +237,12 @@ export const ServicesScreen: React.FC = () => {
                 type="button"
                 onClick={() => setCategory(c.id)}
                 style={{
-                  height: 28,
-                  padding: '0 10px',
+                  height: 26,
+                  padding: '0 9px',
                   borderRadius: 'var(--radius-sm)',
                   background: active ? 'var(--accent)' : 'var(--bg-surface)',
                   color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: active ? 600 : 400,
                   whiteSpace: 'nowrap',
                   flexShrink: 0,
@@ -362,6 +366,8 @@ export const ServicesScreen: React.FC = () => {
               return (
                 <div
                   key={row.id}
+                  data-index={vItem.index}
+                  ref={virtualizer.measureElement}
                   style={{
                     position: 'absolute',
                     top: 0,
@@ -405,7 +411,8 @@ export const ServicesScreen: React.FC = () => {
                         </span>
                         <span
                           style={{
-                            width: 118,
+                            minWidth: 118,
+                            maxWidth: 220,
                             fontSize: 13,
                             fontWeight: 500,
                             overflow: 'hidden',

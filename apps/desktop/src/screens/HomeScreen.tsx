@@ -168,9 +168,10 @@ export const HomeScreen: React.FC = () => {
     );
   }
 
-  // Pinned 6 services for 3x2 grid (Section 6.6)
+  // Pinned 6 services for 3x2 grid sorted by country pinRank (Section 6.6)
   const pinnedServices = catalog
     .filter((s) => status.services[s.id]?.pinned)
+    .sort((a, b) => (a.regions[effectiveCountry]?.pinRank ?? 99) - (b.regions[effectiveCountry]?.pinRank ?? 99))
     .slice(0, 6);
   const displayServices =
     pinnedServices.length > 0

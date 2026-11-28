@@ -63,3 +63,13 @@
 - Обновлены NSIS-хуки `apps/desktop/src-tauri/nsis/hooks.nsh` (ACL `%ProgramData%\Reopen`, `owner.sid`, чистая деинсталляция службы, WinDivert и автозапуска) и создан CI `.github/workflows/ci.yml` (i18n, tsc, Vitest, Vite, Rust tests, clippy, server tests, сборка установщика + шаг code signing).
 - Написаны двуязычный `README.md` (RU + EN, включая подачу ложных срабатываний в Microsoft Security Intelligence без отключения Defender, античиты, WARP) и `docs/BETA_TEST_RU.md` (пошаговая инструкция для бета-тестеров в РФ на домашнем и мобильном интернете).
 - Проверки: `cargo test --workspace` (49 тестов), `node --test server/src/server.test.mjs`, `pnpm i18n:check`, `pnpm lint:ui`, `pnpm test:ui`, `pnpm build:ui` — всё зелёное.
+
+## Этап 10 — Полировка, визуальная сверка с Pencil, release-сборка и аудит DoD (2026-11-28)
+- Выполнена живая визуальная сверка UI (RU и EN `960×640`, мини-окно трея `360×480`) в браузере с эталонными PNG из `docs/design/` (`01`, `02`, `03`, `06`, `08b`, `19`): 0 ошибок в консоли, точное совпадение палитры (`#08090A`, бело-зелёный акцент, ноль фиолетового, ноль точек статуса).
+- По результатам визуальной сверки исправлены и повторно подтверждены 4 дефекта:
+  1. Динамический пересчёт высоты виртуализированных строк (`virtualizer.measure()` + `measureElement`) на экране «Сервисы» — раскрытие «Подробнее» аккуратно сдвигает нижние строки без наложения.
+  2. Перенос чипов категорий (`flexWrap: 'wrap'`, компактные отступы) — все 10 чипов помещаются в одну строку на `960×640` без горизонтального скроллбара.
+  3. Снятие жёсткой ширины `118px` на имени сервиса (`minWidth: 118, maxWidth: 220`) — длинные названия вроде `Roblox (глобальный)` не обрезаются преждевременно.
+  4. Сортировка 6 закреплённых сервисов на Главном и в трее по `pinRank` страны (`Steam` первый во Вьетнаме, `YouTube` первый в РФ).
+- Подтверждено отсутствие запрещённого технического жаргона (`DPI`, `SNI`, `WinDivert`, `стратегия`) в пользовательских строках `locales/ru.json` и `locales/en.json`.
+- Собраны оптимизированные release-бинарники `target/release/reopen-desktop.exe` и `target/release/reopen-service.exe` и прогнан полный финальный набор тестов (`cargo test --workspace`, `pnpm check`, `node --test server/src/server.test.mjs`, `pnpm build:ui`).

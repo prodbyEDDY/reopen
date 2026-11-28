@@ -17,7 +17,10 @@ export const TrayWindow: React.FC<TrayWindowProps> = ({ onOpenMain }) => {
   const effectiveCountry = status.settings.country_override || status.network.country_code || 'VN';
   const countryName = t(`countries.${effectiveCountry}`, { defaultValue: effectiveCountry });
 
-  const pinned = catalog.filter((s) => status.services[s.id]?.pinned).slice(0, 6);
+  const pinned = catalog
+    .filter((s) => status.services[s.id]?.pinned)
+    .sort((a, b) => (a.regions[effectiveCountry]?.pinRank ?? 99) - (b.regions[effectiveCountry]?.pinRank ?? 99))
+    .slice(0, 6);
   const displayServices =
     pinned.length > 0
       ? pinned
