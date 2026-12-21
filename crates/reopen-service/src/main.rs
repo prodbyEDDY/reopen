@@ -16,10 +16,15 @@ use std::sync::Arc;
 use tracing::info;
 
 fn load_owner_sid(paths: &paths::Paths) -> Option<String> {
-    std::fs::read_to_string(paths.owner_sid_file())
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    match std::fs::read_to_string(paths.owner_sid_file()) {
+        Ok(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        Err(e) => {
+            // Without it the pipe is open to SYSTEM/Administrators only and the app (a
+            // standard, non-elevated user) gets "access denied" — make that visible.
+            tracing::warn!("owner.sid unreadable ({e}); the app will not be able to connect — run Repair");
+            None
+        }
+    }
 }
 
 /// Shared service body for SCM and `--console` modes: start engine, watchers and pipe server,

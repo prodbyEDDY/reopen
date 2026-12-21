@@ -49,42 +49,67 @@ fn current_user_sid() -> Option<String> {
     is_valid_user_sid(&sid).then_some(sid)
 }
 
-fn prepare_data_dir(paths: &Paths, owner_sid: Option<String>) -> Result<(), String> {
-    for d in [paths.data_dir.clone(), paths.hostlists_dir(), paths.logs_dir()] {
-        std::fs::create_dir_all(&d).map_err(|e| format!("create {}: {e}", d.display()))?;
-    }
-    let icacls = std::env::var_os("SystemRoot")
+fn icacls_exe() -> std::path::PathBuf {
+    std::env::var_os("SystemRoot")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
         .join("System32")
-        .join("icacls.exe");
-    // Take ownership first: a standard user could have pre-created the folder and kept
-    // WRITE_DAC as its owner.
-    let _ = std::process::Command::new(&icacls)
-        .arg(&paths.data_dir)
-        .args(["/setowner", SID_ADMINS, "/T", "/C", "/Q"])
-        .status();
-    let status = std::process::Command::new(&icacls)
-        .arg(&paths.data_dir)
-        .args([
-            "/inheritance:r",
-            "/grant:r",
-            &format!("{SID_SYSTEM}:(OI)(CI)F"),
-            &format!("{SID_ADMINS}:(OI)(CI)F"),
-            "/T",
-            "/C",
-            "/Q",
-        ])
+        .join("icacls.exe")
+}
+
+/// Gives `dir` a protected DACL with exactly `grants` (icacls SID specs such as `*S-1-5-18`,
+/// full control, inherited by everything below) and makes every existing child inherit it.
+///
+/// The grant must NOT be applied with `/T`: on a file, `/inheritance:r` strips the inherited
+/// ACEs while the `(OI)(CI)` grant is silently dropped, leaving an empty DACL that nobody —
+/// not even SYSTEM — can read. That is how a second `--install`/`--repair` used to lock the
+/// service out of `owner.sid` (pipe then opened for SYSTEM/Administrators only).
+fn apply_dir_acl(dir: &std::path::Path, grants: &[&str]) -> Result<(), String> {
+    let icacls = icacls_exe();
+    let mut cmd = std::process::Command::new(&icacls);
+    cmd.arg(dir).args(["/inheritance:r", "/grant:r"]);
+    for sid in grants {
+        cmd.arg(format!("{sid}:(OI)(CI)F"));
+    }
+    let status = cmd
+        .args(["/C", "/Q"])
+        .stdout(std::process::Stdio::null())
         .status()
         .map_err(|e| format!("icacls: {e}"))?;
     if !status.success() {
         return Err("icacls failed".into());
     }
+    // Children: drop explicit ACEs and inherit from the folder (also heals files that older
+    // builds left with an empty DACL). Fails harmlessly on an empty folder.
+    let _ = std::process::Command::new(&icacls)
+        .arg(dir.join("*"))
+        .args(["/reset", "/T", "/C", "/Q"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    Ok(())
+}
+
+fn prepare_data_dir(paths: &Paths, owner_sid: Option<String>) -> Result<(), String> {
+    for d in [paths.data_dir.clone(), paths.hostlists_dir(), paths.logs_dir()] {
+        std::fs::create_dir_all(&d).map_err(|e| format!("create {}: {e}", d.display()))?;
+    }
+    // Take ownership first: a standard user could have pre-created the folder and kept
+    // WRITE_DAC as its owner.
+    let _ = std::process::Command::new(icacls_exe())
+        .arg(&paths.data_dir)
+        .args(["/setowner", SID_ADMINS, "/T", "/C", "/Q"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    apply_dir_acl(&paths.data_dir, &[SID_SYSTEM, SID_ADMINS])?;
     let sid = owner_sid
         .filter(|s| is_valid_user_sid(s))
         .or_else(current_user_sid);
     if let Some(sid) = sid {
-        std::fs::write(paths.owner_sid_file(), sid).map_err(|e| format!("owner.sid: {e}"))?;
+        let file = paths.owner_sid_file();
+        let _ = std::fs::remove_file(&file);
+        std::fs::write(&file, sid).map_err(|e| format!("owner.sid: {e}"))?;
     }
     Ok(())
 }
@@ -340,5 +365,25 @@ mod tests {
             owner_sid_arg(&["x".into(), "--owner-sid".into(), "S-1-5-21-1-2-3-4".into()]),
             Some("S-1-5-21-1-2-3-4".into())
         );
+    }
+
+    /// Regression: re-applying the ACL to a folder that already has files must leave them
+    /// readable (the old `/T` variant left them with an empty DACL).
+    #[test]
+    fn reapplying_acl_keeps_existing_files_readable() {
+        let Some(me) = current_user_sid() else { return };
+        let dir = std::env::temp_dir().join(format!("reopen-acl-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+        std::fs::write(dir.join("owner.sid"), "x").unwrap();
+        std::fs::write(dir.join("logs").join("service.log"), "y").unwrap();
+        let grant = format!("*{me}");
+        apply_dir_acl(&dir, &[&grant]).unwrap();
+        apply_dir_acl(&dir, &[&grant]).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("owner.sid")).unwrap(), "x");
+        assert_eq!(std::fs::read_to_string(dir.join("logs").join("service.log")).unwrap(), "y");
+        std::fs::write(dir.join("new.txt"), "z").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "z");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
