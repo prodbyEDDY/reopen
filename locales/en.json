@@ -5,6 +5,9 @@
     "catalogVersion": "Catalog {{version}}",
     "updateAvailable": "Update {{version}}",
     "updateInstallHint": "Click to install",
+    "updateReadyHint": "Downloaded, click to install",
+    "updateInstalling": "Starting the installer…",
+    "updateFailed": "Couldn't update. Download the new version from GitHub",
     "openWindow": "Open Reopen",
     "quit": "Quit",
     "demoBadge": "Demo mode — sample data"
@@ -244,6 +247,8 @@
     "updates": "Updates",
     "updatesAuto": "Automatic",
     "updatesNotify": "Notify only",
+    "updatesDescAuto": "We check GitHub once a day and download new versions ahead of time. Installing waits for your click",
+    "updatesDescNotify": "We check GitHub once a day and show a button when a new version is out",
     "groupSupport": "Support",
     "exportDiag": "Export diagnostics",
     "exportDiagDesc": "Zip with logs, versions, and status — VPN secrets & custom domains masked",

@@ -152,6 +152,9 @@ export const SettingsScreen: React.FC = () => {
           <div style={rowStyle}>
             <div style={copyStyle}>
               <span style={titleStyle}>{t('settings.updates')}</span>
+              <span style={descStyle}>
+                {t(s.update_mode === 'auto' ? 'settings.updatesDescAuto' : 'settings.updatesDescNotify')}
+              </span>
             </div>
             <div style={segWrapStyle}>
               {(

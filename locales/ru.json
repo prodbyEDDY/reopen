@@ -5,6 +5,9 @@
     "catalogVersion": "Каталог {{version}}",
     "updateAvailable": "Доступно {{version}}",
     "updateInstallHint": "Нажмите для установки",
+    "updateReadyHint": "Скачано, нажмите для установки",
+    "updateInstalling": "Запускаем установку…",
+    "updateFailed": "Не удалось обновить. Скачайте новую версию на GitHub",
     "openWindow": "Открыть Reopen",
     "quit": "Выход",
     "demoBadge": "Демо-режим — данные не настоящие"
@@ -244,6 +247,8 @@
     "updates": "Обновления",
     "updatesAuto": "Автоматически",
     "updatesNotify": "Только уведомлять",
+    "updatesDescAuto": "Раз в день проверяем GitHub и заранее скачиваем новую версию. Установка по вашему нажатию",
+    "updatesDescNotify": "Раз в день проверяем GitHub и показываем кнопку, когда выйдет новая версия",
     "groupSupport": "Поддержка",
     "exportDiag": "Экспорт диагностики",
     "exportDiagDesc": "Архив с логами без секретов VPN и личных доменов",

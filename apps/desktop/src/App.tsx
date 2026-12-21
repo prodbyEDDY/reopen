@@ -12,7 +12,7 @@ import { VpnScreen } from '@/screens/VpnScreen';
 import { SettingsScreen } from '@/screens/SettingsScreen';
 import { HelpScreen } from '@/screens/HelpScreen';
 import { TrayWindow } from '@/screens/TrayWindow';
-import { useAppStore } from '@/store/useAppStore';
+import { useAppStore, type UpdateInfo } from '@/store/useAppStore';
 import type { ServiceEventPayload } from '@/types';
 import { ipc, ipcListen } from '@/ipc';
 import { getOverallStatus, getServiceName, isVpnBinaryMissing } from '@/lib/status';
@@ -42,6 +42,10 @@ export const App: React.FC = () => {
   const status = useAppStore((s) => s.status);
   const scanActive = useAppStore((s) => s.scan.active);
   const updateAvailable = useAppStore((s) => s.updateAvailable);
+  const updateReady = useAppStore((s) => s.updateReady);
+  const updateInstalling = useAppStore((s) => s.updateInstalling);
+  const installUpdate = useAppStore((s) => s.installUpdate);
+  const updateMode = useAppStore((s) => s.status.settings.update_mode);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const toggleBypass = useAppStore((s) => s.toggleBypass);
 
@@ -51,6 +55,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     void useAppStore.getState().hydrateFromService();
   }, []);
+
+  // "Automatic" updates: download a found release ahead of time (only once settings are real).
+  useEffect(() => {
+    if (isTrayMode || !hydrated || updateMode !== 'auto' || !updateAvailable || updateReady) return;
+    void useAppStore.getState().prefetchUpdate();
+  }, [isTrayMode, hydrated, updateMode, updateAvailable, updateReady]);
 
   // Events bridged from ReopenService's named pipe by src-tauri (zero UI polling).
   useEffect(() => {
@@ -82,6 +92,11 @@ export const App: React.FC = () => {
       };
       void takeDeepLink();
       void add('reopen:deep-link', () => void takeDeepLink());
+      // Newer release from the daily check in src-tauri (also asked once on load).
+      void ipc<UpdateInfo | null>('update_status')
+        .then((info) => store().setUpdate(info))
+        .catch(() => undefined);
+      void add<UpdateInfo>('reopen:update-available', (info) => store().setUpdate(info));
       void add<NavTab>('reopen:navigate', (tab) => store().setActiveTab(tab));
       void add('reopen:tray-toggle-bypass', () => {
         const st = store().status;
@@ -218,6 +233,9 @@ export const App: React.FC = () => {
         statusLabel={t(overall.labelKey)}
         statusIcon={overall.icon}
         updateVersion={updateAvailable}
+        updateReady={updateReady}
+        updateInstalling={updateInstalling}
+        onInstallUpdate={() => void installUpdate()}
       />
       <main
         style={{

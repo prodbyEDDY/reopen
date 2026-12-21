@@ -17,6 +17,7 @@ tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 tauri-plugin-deep-link = "2.6"
 tauri-plugin-single-instance = { version = "2.5", features = ["deep-link"] }
 tauri-plugin-notification = "2.8"
+tauri-plugin-updater = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

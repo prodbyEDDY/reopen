@@ -74,6 +74,9 @@ jobs:
       SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
       SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
       REOPEN_CATALOG_PUBKEY: ${{ secrets.REOPEN_CATALOG_PUBKEY }}
+      # Updater signing key (minisign, see docs/RELEASING.md). Required: the build creates .sig files.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -126,3 +129,4 @@ jobs:
           name: reopen-windows-x64
           path: |
             target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.sig

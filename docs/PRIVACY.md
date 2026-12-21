@@ -16,6 +16,7 @@ Reopen спроектирован так, чтобы работать локал
 2. **Проверка сервисов (скан и автопроверка раз в 10 минут, только при включённом обходе):** DNS-over-HTTPS к `1.1.1.1` и `8.8.8.8`, запрос к DNS вашего провайдера/роутера, загрузка тестовых страниц сервисов из каталога и контрольных адресов (`speed.cloudflare.com`, `www.microsoft.com`; для распознавания режима белых списков — `ya.ru`, `www.gosuslugi.ru`). Личные данные в запросы не добавляются.
 3. **Замер пинга VPN-серверов:** запрос `https://www.gstatic.com/generate_204` через каждый ваш сервер.
 4. **Обновление каталога сервисов (раз в сутки, только в сборках с ключом подписи):** скачивание подписанного (Ed25519) JSON-файла без личных параметров.
+5. **Проверка обновлений приложения (не чаще раза в сутки):** запрос файла `latest.json` с GitHub (`github.com/prodbyEDDY/reopen/releases`). Установщик новой версии скачивается только если она вышла: в режиме «Автоматически» заранее, иначе по вашему нажатию. GitHub видит ваш IP-адрес, как любой сайт.
 
 ### Анонимная статистика (по умолчанию ВЫКЛЮЧЕНА)
 Только если вы **вручную** включили в Настройках пункт *«Отправлять анонимно, какой способ сработал»*, Reopen отправляет обезличенный отчёт вида:
@@ -41,6 +42,7 @@ Reopen is designed to run locally on your Windows PC without collecting personal
 2. **Service checks (scans, and auto-checks every 10 minutes while bypass is on):** DNS-over-HTTPS to `1.1.1.1` and `8.8.8.8`, a query to your ISP/router DNS, downloads of the catalog's test pages and of control hosts (`speed.cloudflare.com`, `www.microsoft.com`; `ya.ru`, `www.gosuslugi.ru` to recognise whitelist-only mode). No personal data is added.
 3. **VPN server latency:** a request to `https://www.gstatic.com/generate_204` through each of your servers.
 4. **Catalog updates (daily, only in builds with a signing key):** downloads an Ed25519-signed JSON file with no personal parameters.
+5. **App update check (at most once a day):** requests `latest.json` from GitHub (`github.com/prodbyEDDY/reopen/releases`). The new installer is downloaded only when a newer version exists: ahead of time in "Automatic" mode, otherwise when you click. GitHub sees your IP address, like any website.
 
 ### Anonymous Telemetry (OFF by default)
 Only if you explicitly opt in via Settings (*"Anonymously share which method worked"*), Reopen submits:

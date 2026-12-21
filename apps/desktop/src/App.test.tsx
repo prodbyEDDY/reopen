@@ -406,6 +406,37 @@ describe('Reopen UI — shows only the service state', () => {
     expect(useAppStore.getState().repairError).toBeNull();
   });
 
+  it('automatic updates: a found release is downloaded ahead and installed only on click', async () => {
+    handlers.set('update_status', () => ({ version: '0.3.0', ready: false }));
+    handlers.set('update_download', () => ({ version: '0.3.0', ready: true }));
+    handlers.set('update_install', () => null);
+    await renderApp(makeStatus({ settings: { ...makeStatus().settings, update_mode: 'auto' } }));
+
+    const button = await screen.findByRole('button', { name: /Доступно 0\.3\.0/ });
+    await waitFor(() => expect(within(button).getByText('Скачано, нажмите для установки')).toBeTruthy());
+    expect(invokeMock).toHaveBeenCalledWith('update_download', undefined);
+    expect(invokeMock).not.toHaveBeenCalledWith('update_install', undefined);
+
+    fireEvent.click(button);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('update_install', undefined));
+  });
+
+  it('notify-only updates: the daily check event shows the button without downloading', async () => {
+    handlers.set('update_install', () => {
+      throw 'download failed';
+    });
+    await renderApp(makeStatus({ settings: { ...makeStatus().settings, update_mode: 'notify' } }));
+    expect(screen.queryByRole('button', { name: /Доступно/ })).toBeNull();
+
+    await emit('reopen:update-available', { version: '0.4.0', ready: false });
+    const button = await screen.findByRole('button', { name: /Доступно 0\.4\.0/ });
+    expect(within(button).getByText('Нажмите для установки')).toBeTruthy();
+    expect(invokeMock).not.toHaveBeenCalledWith('update_download', undefined);
+
+    fireEvent.click(button);
+    expect(await screen.findByText('Не удалось обновить. Скачайте новую версию на GitHub')).toBeTruthy();
+  });
+
   it('sends the overall state to the tray icon only once it is known', async () => {
     const trayIndicators = () =>
       invokeMock.mock.calls.filter(([cmd]) => cmd === 'update_tray').map(([, args]) => (args as { indicator: unknown }).indicator);

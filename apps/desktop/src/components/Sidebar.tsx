@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowUpRight, Power, Radar, Globe, Shield, Settings, Download, LifeBuoy } from 'lucide-react';
+import { ArrowUpRight, Power, Radar, Globe, Shield, Settings, Download, LifeBuoy, LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { StatusBadge, BadgeVariant } from './StatusBadge';
 
@@ -12,6 +12,9 @@ interface SidebarProps {
   statusLabel: string;
   statusIcon?: 'auto' | 'shield' | 'spinner' | 'game' | 'none';
   updateVersion?: string | null;
+  /** Installer already downloaded in the background ("Automatic" updates). */
+  updateReady?: boolean;
+  updateInstalling?: boolean;
   onInstallUpdate?: () => void;
 }
 
@@ -30,6 +33,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   statusLabel,
   statusIcon = 'auto',
   updateVersion,
+  updateReady = false,
+  updateInstalling = false,
   onInstallUpdate,
 }) => {
   const { t } = useTranslation();
@@ -152,6 +157,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onInstallUpdate}
+            disabled={updateInstalling}
+            aria-busy={updateInstalling}
             style={{
               width: '100%',
               padding: '8px 10px',
@@ -161,6 +168,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               alignItems: 'center',
               justifyContent: 'space-between',
               textAlign: 'left',
+              cursor: updateInstalling ? 'default' : 'pointer',
             }}
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -168,10 +176,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {t('app.updateAvailable', { version: updateVersion })}
               </span>
               <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
-                {t('app.updateInstallHint')}
+                {t(
+                  updateInstalling
+                    ? 'app.updateInstalling'
+                    : updateReady
+                      ? 'app.updateReadyHint'
+                      : 'app.updateInstallHint',
+                )}
               </span>
             </div>
-            <Download size={13} strokeWidth={1.5} color="var(--text-secondary)" />
+            {updateInstalling ? (
+              <LoaderCircle
+                size={13}
+                strokeWidth={1.5}
+                color="var(--text-secondary)"
+                style={{ animation: 'spin 1s linear infinite' }}
+              />
+            ) : (
+              <Download size={13} strokeWidth={1.5} color="var(--text-secondary)" />
+            )}
           </button>
         )}
 

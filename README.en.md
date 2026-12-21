@@ -65,6 +65,7 @@ Press one button: Reopen checks what doesn't work for you, finds the method that
 | 🌐 **Optional VPN of your own** | For sites that block by IP or by country, add your own link or subscription (vless, vmess, trojan, shadowsocks, hysteria2, tuic, wireguard). Only those sites will go through it. |
 | 🎮 **Game mode** | Pauses automatically when a game with anti-cheat starts (Vanguard, FACEIT, EAC, BattlEye) and resumes afterwards. |
 | 🔄 **Auto-check** | If something stops working, quietly finds a new method in the background. |
+| ⬆️ **Updates** | Checks GitHub for a new version once a day and updates in one click. |
 | 🇬🇧 🇷🇺 **English and Russian** | Picked automatically, can be switched in Settings. |
 
 <div align="center">
@@ -154,6 +155,8 @@ pnpm check                      # i18n, TypeScript, Vitest, Rust tests
 .\resources\fetch.ps1           # download winws2 + sing-box, verified by SHA-256
 pnpm --filter @reopen/desktop tauri build --bundles nsis
 ```
+
+Publishing a new version (with auto-update) is described in [docs/RELEASING.md](docs/RELEASING.md) (Russian).
 
 Run the service without the installer: `scripts\dev-run-service.cmd` (Ctrl+C stops it and rolls back DNS); watch events with `scripts\dev-rpc.ps1 -Watch`.
 

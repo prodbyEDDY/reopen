@@ -18,6 +18,8 @@ use tauri::{
 use tauri_plugin_deep_link::DeepLinkExt;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+mod updates;
+
 static NEXT_RPC_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Rejection used when the named pipe cannot be reached (service stopped / not installed).
@@ -961,7 +963,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingDeepLink::default())
+        .manage(updates::UpdateState::default())
         .manage(ExportedFiles::default())
         .manage(TrayIndicatorState::default())
         .setup(move |app| {
@@ -1043,6 +1047,12 @@ pub fn run() {
                 run_event_subscription_loop(event_app).await;
             });
 
+            // New version from GitHub Releases: checked at most once a day.
+            let update_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                updates::run_update_loop(update_app).await;
+            });
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1082,7 +1092,10 @@ pub fn run() {
             show_os_notification,
             update_tray,
             show_main_window,
-            repair_service_elevated
+            repair_service_elevated,
+            updates::update_status,
+            updates::update_download,
+            updates::update_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running Reopen desktop application");
