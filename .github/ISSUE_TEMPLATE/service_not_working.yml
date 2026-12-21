@@ -1,0 +1,53 @@
+name: "🌐 Сервис не открывается / Service doesn't open"
+description: "Сайт или приложение не работает с включённым обходом / A site or app doesn't work with bypass on"
+labels: ["service"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо! Такие отчёты помогают улучшить каталог для всех. Пожалуйста, **не публикуйте VPN-ссылки, IP-адреса и личные данные**.
+        Thanks! These reports make the catalog better for everyone. Please **don't post VPN links, IP addresses or personal data**.
+  - type: input
+    id: service
+    attributes:
+      label: "Сервис / Service"
+      placeholder: "YouTube, Discord, Roblox…"
+    validations:
+      required: true
+  - type: input
+    id: isp
+    attributes:
+      label: "Страна и провайдер / Country and ISP"
+      description: "Как показано внизу главного экрана / As shown at the bottom of the home screen"
+      placeholder: "Россия, Ростелеком (домашний) / Vietnam, Viettel (mobile)"
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: "Что показывает Reopen / What Reopen shows"
+      options:
+        - "Не работает / Not working"
+        - "Нужен VPN / Needs VPN"
+        - "Готово, но в браузере не открывается / Ready, but it doesn't open in the browser"
+        - "Другое / Other"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: "Подробности / Details"
+      description: "Что именно не работает: сайт не грузится, видео тормозит, нет звука в звонках… / What exactly fails: page won't load, video buffers, no voice…"
+  - type: input
+    id: version
+    attributes:
+      label: "Версия Reopen / Reopen version"
+      description: "Настройки → внизу / Settings → bottom"
+      placeholder: "0.1.1"
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Проверено / Checked"
+      options:
+        - label: "Нажал(а) «Пересканировать» / I clicked Rescan"
+        - label: "Другие VPN и обходчики (WARP, GoodbyeDPI, winws) выключены / Other VPNs and bypass tools are off"

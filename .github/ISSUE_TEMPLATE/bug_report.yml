@@ -1,0 +1,44 @@
+name: "🐞 Ошибка в приложении / App bug"
+description: "Сбой, зависание, ошибка установки или неверное поведение / A crash, hang, install error or wrong behaviour"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Пожалуйста, **не публикуйте VPN-ссылки и личные данные**. Архив диагностики (Настройки → Экспорт) уже очищен от секретов — его можно приложить.
+        Please **don't post VPN links or personal data**. The diagnostics archive (Settings → Export) is already scrubbed of secrets and safe to attach.
+  - type: textarea
+    id: what
+    attributes:
+      label: "Что случилось / What happened"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Как повторить / Steps to reproduce"
+      placeholder: |
+        1.
+        2.
+        3.
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Что ожидалось / Expected behaviour"
+  - type: input
+    id: version
+    attributes:
+      label: "Версия Reopen / Reopen version"
+      placeholder: "0.1.1"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: "Версия Windows / Windows version"
+      placeholder: "Windows 11 24H2"
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Диагностика или скриншоты / Diagnostics or screenshots"
+      description: "Перетащите файлы сюда / Drag files here"

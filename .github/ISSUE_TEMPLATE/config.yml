@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "🔒 Уязвимость / Security vulnerability"
+    url: https://github.com/prodbyEDDY/reopen/security/advisories/new
+    about: "Сообщите приватно, не в открытом issue / Report privately, not in a public issue"
+  - name: "❓ Частые вопросы / FAQ"
+    url: https://github.com/prodbyEDDY/reopen#частые-вопросы
+    about: "Антивирус, права администратора, игры, VPN / Antivirus, admin rights, games, VPN"
