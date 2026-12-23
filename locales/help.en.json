@@ -15,7 +15,7 @@
     "steps": [
       {
         "title": "Check",
-        "text": "Reopen checks which services don't open on your network and why. Takes 1–2 minutes."
+        "text": "Reopen checks which services don't open on your network and why. A minute is usually enough, and whatever already opens keeps working."
       },
       {
         "title": "One button",
@@ -176,7 +176,7 @@
     "points": [
       "The country is detected from your network, not your language: in Vietnam you get Vietnamese blocks, in Russia — Russian ones.",
       "You can pick the country manually in Settings. Auto-detection then won't change it.",
-      "Reopen remembers every network separately. On a new network it offers to check services again."
+      "Reopen remembers every network separately. If a new network has the same provider, it starts with the methods it already found; on an unfamiliar one it offers to check services."
     ]
   },
   "trouble": {
@@ -233,8 +233,12 @@
         "a": "Yes. Bypass doesn't touch game traffic, and for games with anti-cheat there's game mode — it pauses bypass automatically."
       },
       {
+        "q": "How do I update Reopen?",
+        "a": "When a new version is out, an \"Update\" button with its number appears in the sidebar. Click it and answer Yes to Windows. Your settings and the methods found are kept. To check right away, open Settings → Updates."
+      },
+      {
         "q": "How do I uninstall Reopen completely?",
-        "a": "Use Windows \"Add or remove programs\". Before uninstalling, Reopen restores your DNS settings and removes everything it installed."
+        "a": "Use Windows \"Add or remove programs\". Reopen restores your DNS settings and removes everything it installed. Your settings stay for the next installation; to erase them too, tick \"Delete the application data\"."
       }
     ]
   },
@@ -242,7 +246,7 @@
     "title": "Privacy",
     "points": [
       "VPN links and subscriptions are stored encrypted and never appear in logs.",
-      "To detect your country and provider, Reopen makes one request to a public service — the same way any website sees your IP.",
+      "To detect your country and provider, Reopen asks a public service, which sees your IP address like any website does.",
       "Reopen works without any server or account of its own: it sends nothing about you anywhere."
     ]
   },

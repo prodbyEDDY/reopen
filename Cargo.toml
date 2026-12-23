@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-only"
 authors = ["Reopen Contributors"]
@@ -31,7 +31,7 @@ idna = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots", "gzip", "socks"] }
 windows-service = "0.7"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
@@ -44,10 +44,14 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_JobObjects",
     "Win32_System_IO",
     "Win32_System_Memory",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_System_Registry",
+    "Win32_Globalization",
 ] }
 reopen-ipc = { path = "crates/reopen-ipc" }
 reopen-core = { path = "crates/reopen-core" }

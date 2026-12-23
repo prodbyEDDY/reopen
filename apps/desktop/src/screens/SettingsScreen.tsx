@@ -1,12 +1,33 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAppStore, DnsMode, type ExportResult } from '@/store/useAppStore';
+import { formatRelativeTime } from '@/i18n';
+import { useAppStore, DnsMode, type ExportResult, type UpdateStatus } from '@/store/useAppStore';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
 
+type Say = { key: string; params?: Record<string, string | number>; bad?: boolean };
+
+/** One line about updates: what is happening now, else what is known. */
+function describeUpdate(update: UpdateStatus | null, lang: 'ru' | 'en'): Say | null {
+  if (!update) return null;
+  if (update.checking) return { key: 'update.checking' };
+  if (update.percent !== null) return { key: 'update.downloading', params: { percent: update.percent } };
+  if (update.error === 'check_failed') return { key: 'errors.update_check_failed', bad: true };
+  if (update.version) {
+    if (update.error === 'download_failed') return { key: 'errors.update_download_failed', bad: true };
+    return { key: update.ready ? 'update.availableReady' : 'update.availableLong', params: { version: update.version } };
+  }
+  if (update.last_check === null) return null;
+  const ago = formatRelativeTime(new Date(update.last_check * 1000).toISOString(), lang);
+  return { key: 'update.upToDate', params: { version: update.current, ago } };
+}
+
 export const SettingsScreen: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const status = useAppStore((st) => st.status);
   const busy = useAppStore((st) => st.busy);
+  const update = useAppStore((st) => st.update);
+  const checkForUpdate = useAppStore((st) => st.checkForUpdate);
+  const installUpdate = useAppStore((st) => st.installUpdate);
   const updateSettings = useAppStore((st) => st.updateSettings);
   const exportDiagnostics = useAppStore((st) => st.exportDiagnostics);
   const revealExportedFile = useAppStore((st) => st.revealExportedFile);
@@ -22,6 +43,8 @@ export const SettingsScreen: React.FC = () => {
 
   const s = status.settings;
   const exporting = Boolean(busy.export);
+  const updateText = describeUpdate(update, i18n.language.startsWith('ru') ? 'ru' : 'en');
+  const updateBusy = Boolean(update && (update.checking || update.installing || update.percent !== null));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
@@ -173,6 +196,38 @@ export const SettingsScreen: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div style={rowStyle}>
+            <div style={copyStyle}>
+              <span style={titleStyle}>{t('update.version', { version: update?.current ?? status.app_version })}</span>
+              {updateText && (
+                <span
+                  role={updateText.bad ? 'alert' : 'status'}
+                  style={{ ...descStyle, color: updateText.bad ? 'var(--badge-err-text)' : descStyle.color }}
+                >
+                  {t(updateText.key, updateText.params)}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={updateBusy || !update}
+              aria-busy={updateBusy}
+              onClick={() => void (update?.version ? installUpdate() : checkForUpdate())}
+              style={{
+                height: 30,
+                padding: '0 12px',
+                borderRadius: 'var(--radius-sm)',
+                background: update?.version ? 'var(--accent)' : 'var(--bg-elevated)',
+                color: update?.version ? 'var(--accent-fg)' : 'var(--text-primary)',
+                fontSize: 12,
+                fontWeight: update?.version ? 600 : 500,
+                flexShrink: 0,
+              }}
+            >
+              {t(update?.version ? 'update.install' : 'update.check')}
+            </button>
           </div>
         </SettingsGroup>
 
@@ -375,7 +430,7 @@ export const SettingsScreen: React.FC = () => {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span>{t('app.version', { version: status.app_version })}</span>
+          <span>{t('app.version', { version: update?.current ?? status.app_version })}</span>
           <span
             aria-hidden="true"
             style={{

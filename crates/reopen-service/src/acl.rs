@@ -10,12 +10,13 @@ pub enum AclError {
     SddlConversionFailed,
 }
 
-/// Validates a Windows user SID string (e.g. `S-1-5-21-123456789-987654321-111111111-1001`)
-/// and rejects broad well-known groups like Everyone (`WD`), Authenticated Users (`AU`), or Users (`BU`).
+/// Validates the SID of one Windows user and rejects broad well-known groups like Everyone (`WD`),
+/// Authenticated Users (`AU`), or Users (`BU`). Local and domain accounts are `S-1-5-21-…`
+/// (e.g. `S-1-5-21-123456789-987654321-111111111-1001`), Microsoft Entra ID ones `S-1-12-1-…`.
 pub fn validate_owner_sid(sid: &str) -> Result<String, AclError> {
     static SID_RE: OnceLock<Regex> = OnceLock::new();
     let re = SID_RE.get_or_init(|| {
-        Regex::new(r"^S-1-5-21-[0-9]{1,10}-[0-9]{1,10}-[0-9]{1,10}-[0-9]{1,10}$").unwrap()
+        Regex::new(r"^S-1-(?:5-21|12-1)(?:-[0-9]{1,10}){4}$").unwrap()
     });
     let trimmed = sid.trim();
     if !re.is_match(trimmed) {
@@ -110,6 +111,15 @@ mod tests {
         assert!(validate_owner_sid("S-1-1-0").is_err()); // Everyone
         assert!(validate_owner_sid("WD").is_err());
         assert!(validate_owner_sid("S-1-5-21-1-2-3-1001)(A;;GA;;;WD)").is_err());
+        assert!(validate_owner_sid("S-1-5-32-544").is_err()); // Administrators
+        assert!(validate_owner_sid("S-1-5-18").is_err()); // LocalSystem
+    }
+
+    #[test]
+    fn accepts_work_accounts_of_entra_id() {
+        let sid = "S-1-12-1-3623811015-1234567890-303008200-4294967295";
+        assert_eq!(validate_owner_sid(sid).unwrap(), sid);
+        assert!(build_pipe_sddl(Some(sid)).unwrap().ends_with(&format!("(A;;GRGW;;;{sid})")));
     }
 
     #[cfg(windows)]

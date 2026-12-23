@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "2026-11-28",
-  "generatedAt": "2026-11-28T09:00:00Z",
+  "version": "2026-12-23",
+  "generatedAt": "2026-12-23T09:00:00Z",
   "supportedRegions": [
     "RU",
     "VN"
@@ -12,7 +12,8 @@
       "name": "Google / YouTube",
       "testEndpoints": [
         "https://www.youtube.com/",
-        "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"
+        "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+        "https://redirector.googlevideo.com/report_mapping?di=no"
       ],
       "protocols": [
         "tls",
@@ -249,7 +250,8 @@
       ],
       "testEndpoints": [
         "https://www.youtube.com/",
-        "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"
+        "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+        "https://redirector.googlevideo.com/report_mapping?di=no"
       ],
       "protocols": [
         "tls",

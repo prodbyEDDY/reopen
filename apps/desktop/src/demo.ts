@@ -3,7 +3,7 @@
 // Tauri app, in tests or in production builds. Everything here is sample data.
 //
 // Pick a state with `?demo=<preset>`: normal | first_run | offline | whitelist | service_down |
-// av | vpn_missing | bypass_error | vpn_error | game | conflict | no_vpn | unknown_country
+// av | vpn_missing | bypass_error | vpn_error | game | conflict | no_vpn | unknown_country | update
 
 import catalogData from '@catalogs/services.json';
 import type {
@@ -342,10 +342,26 @@ export async function demoInvoke<T>(cmd: string, args: Record<string, unknown> =
       case 'repair_service_elevated':
         // The demo never elevates anything; show the "reinstall" answer.
         throw 'REPAIR_FAILED';
+      case 'update_status':
+      case 'update_check':
+        return {
+          current: state.app_version,
+          version: preset === 'update' ? '9.9.9' : null,
+          ready: preset === 'update',
+          checking: false,
+          percent: null,
+          installing: false,
+          last_check: Math.floor(Date.now() / 1000) - 7200,
+          error: null,
+        };
+      case 'update_install':
+        // The demo never installs anything; show the answer to "No" in the Windows prompt.
+        throw 'install_cancelled';
       case 'show_os_notification':
         console.info('[demo] Windows notification:', args.title, '—', args.body);
         return null;
       case 'take_pending_deep_link':
+      case 'clipboard_vpn_link':
       case 'reveal_exported_file':
       case 'update_tray':
       case 'show_main_window':

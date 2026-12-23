@@ -57,6 +57,8 @@ export type ToastTone = 'ok' | 'info' | 'warn' | 'err';
 export type ToastAction =
   | { kind: 'scanService'; serviceId: string }
   | { kind: 'scanFast' }
+  | { kind: 'repair' }
+  | { kind: 'installUpdate' }
   | { kind: 'openTab'; tab: NavTab };
 
 export interface Toast {
@@ -73,16 +75,24 @@ export interface Toast {
 
 export type ExportResult = { path: string } | { error: IpcErrorCode };
 
-/** Why the elevated repair did not bring the service back (shown on the Service-down screen). */
-/** A background installer download is running (never started twice). */
-let updateDownloading = false;
-
-/** Mirrors `updates::UpdateInfo` in src-tauri. */
-export interface UpdateInfo {
-  version: string;
+/** Mirrors `updates::UpdateStatus` in src-tauri: the only source for everything about updates. */
+export interface UpdateStatus {
+  /** Version of this app. */
+  current: string;
+  /** The newer version, null when up to date (or nothing is known yet). */
+  version: string | null;
+  /** Its installer is downloaded and verified: a click installs at once. */
   ready: boolean;
+  checking: boolean;
+  /** Download progress while a download is running. */
+  percent: number | null;
+  installing: boolean;
+  /** When GitHub last answered (unix seconds). */
+  last_check: number | null;
+  error: 'check_failed' | 'download_failed' | 'install_failed' | 'install_cancelled' | null;
 }
 
+/** Why the elevated repair did not bring the service back (shown on the Service-down screen). */
 export type RepairError = 'repair_cancelled' | 'repair_failed' | 'service_binary_missing';
 
 /** A scan the user asked for (kept to retry it from the conflicts screen). */
@@ -109,11 +119,8 @@ export interface AppStore {
   /** Link from `reopen://import?url=…` waiting for the user's confirmation. */
   deepLinkImport: string | null;
   clipboardSuggestion: string | null;
-  /** Newer release found by src-tauri's daily check (version), null when up to date. */
-  updateAvailable: string | null;
-  /** The installer is already downloaded and verified: a click installs at once. */
-  updateReady: boolean;
-  updateInstalling: boolean;
+  /** null until src-tauri has answered. */
+  update: UpdateStatus | null;
   dismissedNewNetwork: boolean;
   /** Error code for the "add site" input. */
   lastError: IpcErrorCode | null;
@@ -150,8 +157,9 @@ export interface AppStore {
   handleDeepLink: (raw: string) => void;
   cancelDeepLink: () => void;
   repairService: () => Promise<void>;
-  setUpdate: (info: UpdateInfo | null) => void;
-  prefetchUpdate: () => Promise<void>;
+  setUpdate: (update: UpdateStatus) => void;
+  loadUpdate: () => Promise<void>;
+  checkForUpdate: () => Promise<void>;
   installUpdate: () => Promise<void>;
   recheckFiles: () => Promise<void>;
   handleServiceEvent: (evt: ServiceEventPayload) => void;
@@ -344,9 +352,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     vpnImportError: null,
     deepLinkImport: null,
     clipboardSuggestion: null,
-    updateAvailable: null,
-    updateReady: false,
-    updateInstalling: false,
+    update: null,
     dismissedNewNetwork: false,
     lastError: null,
     busy: {},
@@ -629,36 +635,50 @@ export const useAppStore = create<AppStore>((set, get) => {
         if (get().serviceConnected !== true) set({ repairError: 'repair_failed' });
       }),
 
-    setUpdate: (info) =>
-      set({ updateAvailable: info?.version ?? null, updateReady: Boolean(info?.ready) }),
+    setUpdate: (update) => set({ update }),
 
-    // "Automatic" mode: fetch the installer in the background (App calls this once the real
-    // settings are known). Installing always waits for a click: UAC prompt + app restart.
-    prefetchUpdate: async () => {
-      const version = get().updateAvailable;
-      if (!version || get().updateReady || updateDownloading) return;
-      updateDownloading = true;
+    // On start: what is known about updates, and how the installation before this start ended.
+    loadUpdate: async () => {
       try {
-        const next = await ipc<UpdateInfo | null>('update_download');
-        if (next && next.version === get().updateAvailable) set({ updateReady: next.ready });
+        const known = await ipc<UpdateStatus | null>('update_status');
+        if (known) get().setUpdate(known);
+        const done = await ipc<{ version: string; ok: boolean } | null>('update_take_result');
+        if (done?.ok) {
+          pushToast({ tone: 'ok', textKey: 'update.installed', params: { version: done.version } });
+        } else if (done) {
+          pushToast({
+            tone: 'err',
+            textKey: 'update.notInstalled',
+            params: { version: done.version },
+            sticky: true,
+            action: { labelKey: 'update.tryAgain', run: { kind: 'installUpdate' } },
+          });
+        }
       } catch {
-        // Offline: the click downloads it instead.
-      } finally {
-        updateDownloading = false;
+        // The app works without its updater; the settings show that nothing is known.
       }
     },
 
-    installUpdate: async () => {
-      if (get().updateInstalling) return;
-      set({ updateInstalling: true });
-      try {
-        // On success the installer starts and this process exits.
-        await ipc('update_install');
-      } catch {
-        set({ updateInstalling: false });
-        pushToast({ tone: 'err', textKey: 'app.updateFailed' });
-      }
-    },
+    checkForUpdate: () =>
+      runBusy<void>('updateCheck', undefined, async () => {
+        try {
+          get().setUpdate(await ipc<UpdateStatus>('update_check'));
+        } catch {
+          // The reason is in `update.error` and shown next to the button.
+        }
+      }),
+
+    // Downloads the installer first if that has not happened yet. On success the installer opens
+    // and this process ends, so everything after the call is about a failure.
+    installUpdate: () =>
+      runBusy<void>('updateInstall', undefined, async () => {
+        try {
+          await ipc('update_install');
+        } catch (raw) {
+          const { code } = toIpcError(raw);
+          pushToast({ tone: code === 'update_install_cancelled' ? 'info' : 'err', textKey: `errors.${code}` });
+        }
+      }),
 
     recheckFiles: async () => {
       await get().hydrateFromService();
@@ -721,6 +741,7 @@ export const useAppStore = create<AppStore>((set, get) => {
               );
               break;
             case 'auto_repick':
+              // Followed by service_recovered or service_broken.
               if (serviceId) pushToast({ tone: 'info', textKey: 'notify.autoRepick', serviceId });
               break;
             case 'service_recovered':
@@ -779,6 +800,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (!run) return;
       if (run.kind === 'scanService') void get().startScan('single', 'deep', run.serviceId);
       else if (run.kind === 'scanFast') void get().startScan('fast', 'fast');
+      else if (run.kind === 'repair') void get().repairService();
+      else if (run.kind === 'installUpdate') void get().installUpdate();
       else set({ activeTab: run.tab });
     },
   };
@@ -803,9 +826,7 @@ export function resetAppStore(): void {
     vpnImportError: null,
     deepLinkImport: null,
     clipboardSuggestion: null,
-    updateAvailable: null,
-    updateReady: false,
-    updateInstalling: false,
+    update: null,
     dismissedNewNetwork: false,
     lastError: null,
     busy: {},

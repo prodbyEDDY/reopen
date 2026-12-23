@@ -1,10 +1,11 @@
 use crate::dpapi;
-use crate::engine::Engine;
+use crate::engine::{Engine, StopButton};
 use crate::paths::Paths;
 use crate::state::{derive_custom_domains, derive_services, PersistedState};
 use chrono::Utc;
 use reopen_core::diagnostics::export_diagnostics_zip;
 use reopen_core::domain::validate_custom_domain;
+use reopen_core::files::{backup_path, write_with_backup};
 use reopen_core::redact::redact_secrets;
 use reopen_core::vpn_parser::{
     check_singbox_compat, fetch_subscription_with_ua_rotation, normalize_server,
@@ -17,9 +18,9 @@ use reopen_ipc::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, RwLock};
 use tracing::info;
 
@@ -37,7 +38,8 @@ pub struct ServiceStateStore {
     pub persisted: RwLock<PersistedState>,
     pub events: broadcast::Sender<ServiceEvent>,
     pub logs: RwLock<Vec<String>>,
-    pub scan_cancel: Arc<AtomicBool>,
+    /// Stops the scan the user started.
+    pub scan_cancel: StopButton,
     /// DPAPI-encrypted VPN vault (UUIDs, passwords, subscription URLs — never stored plaintext in status/logs)
     pub encrypted_vpn_vault: RwLock<Option<Vec<u8>>>,
     pub engine: Arc<Engine>,
@@ -50,6 +52,40 @@ fn vpn_error_code(e: &VpnParseError) -> ErrorCode {
         VpnParseError::EncryptedHappFormat => ErrorCode::VpnHappEncrypted,
         _ => ErrorCode::VpnParseError,
     }
+}
+
+/// The encrypted VPN data; the previous version when the file is damaged.
+fn read_vault(path: &std::path::Path) -> Option<Vec<u8>> {
+    let usable = |p: &std::path::Path| {
+        let cipher = std::fs::read(p).ok()?;
+        let plain = dpapi::unprotect_bytes(&cipher).ok()?;
+        serde_json::from_slice::<VpnVaultPayload>(&plain).ok()?;
+        Some(cipher)
+    };
+    if !path.exists() {
+        return None;
+    }
+    usable(path).or_else(|| {
+        tracing::error!("VPN data is damaged; trying the previous version");
+        usable(&backup_path(path))
+    })
+}
+
+/// Last lines of the log file: it also tells about earlier runs and crashes.
+fn log_tail(path: &std::path::Path) -> Vec<String> {
+    const LIMIT: u64 = 256 * 1024;
+    use std::io::{Read, Seek, SeekFrom};
+    let read = || {
+        let mut file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(LIMIT)))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok::<_, std::io::Error>((bytes, len > LIMIT))
+    };
+    let Ok((bytes, is_part)) = read() else { return Vec::new() };
+    // The first line may be only the end of one.
+    String::from_utf8_lossy(&bytes).lines().skip(usize::from(is_part)).map(|l| format!("[file] {l}")).collect()
 }
 
 fn to_json<T: Serialize>(v: &T) -> Result<serde_json::Value, RpcError> {
@@ -93,18 +129,17 @@ impl ServiceStateStore {
         let (tx, _) = broadcast::channel(256);
         let engine = Arc::new(Engine::new(paths, live));
         let status = Self::empty_status(env!("CARGO_PKG_VERSION"), &engine.catalog.version);
-        let store = Arc::new(Self {
+        Arc::new(Self {
             status: RwLock::new(status),
             persisted: RwLock::new(persisted),
             events: tx,
             logs: RwLock::new(Vec::new()),
-            scan_cancel: Arc::new(AtomicBool::new(false)),
+            scan_cancel: StopButton::default(),
             encrypted_vpn_vault: RwLock::new(vault),
             engine,
             persist_enabled: live,
             persist_lock: tokio::sync::Mutex::new(()),
-        });
-        store
+        })
     }
 
     /// In-memory store without side effects (unit tests, `--console` dry runs).
@@ -121,7 +156,7 @@ impl ServiceStateStore {
     /// Production store: loads `state.json` and the DPAPI vault from `%ProgramData%\Reopen`.
     pub fn open(paths: Paths) -> Arc<Self> {
         let persisted = PersistedState::load(&paths.state_file());
-        let vault = std::fs::read(paths.vault_file()).ok().filter(|v| !v.is_empty());
+        let vault = read_vault(&paths.vault_file());
         let store = Self::build(paths, true, persisted, vault);
         if let Ok(mut st) = store.status.try_write() {
             if let Ok(p) = store.persisted.try_read() {
@@ -131,21 +166,8 @@ impl ServiceStateStore {
         store
     }
 
-    fn effective_country(p: &PersistedState) -> String {
-        p.settings
-            .country_override
-            .clone()
-            .filter(|c| c.len() == 2)
-            .or_else(|| {
-                p.profile()
-                    .map(|r| r.country_code.clone())
-                    .filter(|c| c.len() == 2)
-            })
-            .unwrap_or_else(|| "RU".to_string())
-    }
-
     fn derive_into(engine: &Engine, p: &PersistedState, st: &mut SystemStatus) {
-        let country = Self::effective_country(p);
+        let country = p.country();
         st.services = derive_services(&engine.catalog, &country, &p.prefs, p.profile());
         st.custom_domains = derive_custom_domains(&p.custom_domains, p.profile());
         st.settings = p.settings.clone();
@@ -180,20 +202,35 @@ impl ServiceStateStore {
         let p = self.persisted.read().await.clone();
         let path = self.engine.paths.state_file();
         if let Err(e) = tokio::task::spawn_blocking(move || p.save(&path)).await.unwrap_or_else(|e| {
-            Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+            Err(std::io::Error::other(e.to_string()))
         }) {
             tracing::error!("failed to persist state: {e}");
         }
     }
 
+    /// The status as the app shows it: with the services that a background check is working on.
+    async fn shown_status(&self) -> SystemStatus {
+        let mut st = self.status.read().await.clone();
+        for key in self.engine.repicking() {
+            let state = match key.strip_prefix("domain:") {
+                Some(domain) => {
+                    st.custom_domains.iter_mut().find(|d| d.domain == domain).map(|d| &mut d.state)
+                }
+                None => st.services.get_mut(&key).map(|s| &mut s.state),
+            };
+            if let Some(state) = state {
+                *state = ServiceState::Scanning;
+            }
+        }
+        st
+    }
+
     pub async fn broadcast_status(&self) {
-        let snap = self.status.read().await.clone();
-        let _ = self.events.send(ServiceEvent::StatusChanged(snap));
+        let _ = self.events.send(ServiceEvent::StatusChanged(self.shown_status().await));
     }
 
     async fn snapshot_json(&self) -> Result<serde_json::Value, RpcError> {
-        let snap = self.status.read().await.clone();
-        to_json(&snap)
+        to_json(&self.shown_status().await)
     }
 
     /// Standard tail of every mutating RPC: rebuild view, save, notify, reconcile engine.
@@ -214,7 +251,7 @@ impl ServiceStateStore {
             return false;
         }
         st.scanning = true;
-        self.scan_cancel.store(false, Ordering::SeqCst);
+        self.scan_cancel.reset();
         true
     }
 
@@ -224,13 +261,7 @@ impl ServiceStateStore {
         let protected = dpapi::protect_bytes(&raw)
             .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
         if self.persist_enabled {
-            let path = self.engine.paths.vault_file();
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let tmp = path.with_extension("bin.tmp");
-            std::fs::write(&tmp, &protected)
-                .and_then(|_| std::fs::rename(&tmp, &path))
+            write_with_backup(&self.engine.paths.vault_file(), &protected)
                 .map_err(|_| RpcError::new(ErrorCode::Internal, None))?;
         }
         *self.encrypted_vpn_vault.write().await = Some(protected);
@@ -240,7 +271,9 @@ impl ServiceStateStore {
     pub async fn clear_vpn_vault(&self) {
         *self.encrypted_vpn_vault.write().await = None;
         if self.persist_enabled {
-            let _ = std::fs::remove_file(self.engine.paths.vault_file());
+            let path = self.engine.paths.vault_file();
+            let _ = std::fs::remove_file(backup_path(&path));
+            let _ = std::fs::remove_file(path);
         }
     }
 
@@ -381,6 +414,8 @@ impl ServiceStateStore {
                         self.persisted.write().await.bypass_on = false;
                         return Err(RpcError::new(ErrorCode::BinaryIntegrityFailed, None));
                     }
+                    // See whether everything opens, without waiting for the next round.
+                    self.engine.check_services_soon(Duration::from_secs(10));
                 }
                 self.commit().await
             }
@@ -484,6 +519,10 @@ impl ServiceStateStore {
             } => {
                 {
                     let st = self.status.read().await;
+                    // The anti-cheat of a running game objects to the driver that a scan needs.
+                    if st.game_pause_active.is_some() {
+                        return Err(RpcError::new(ErrorCode::GamePaused, None));
+                    }
                     if !ignore_conflicts && !st.conflicts.is_empty() {
                         return Err(RpcError::new(ErrorCode::ConflictDetected, None));
                     }
@@ -505,13 +544,24 @@ impl ServiceStateStore {
                 self.broadcast_status().await;
                 let store = Arc::clone(self);
                 tokio::spawn(async move {
-                    let engine = Arc::clone(&store.engine);
-                    engine.run_scan(&store, scope, depth, service_id).await;
+                    let scan = {
+                        let store = Arc::clone(&store);
+                        tokio::spawn(async move {
+                            store.engine.run_scan(&store, scope, depth, service_id).await;
+                        })
+                    };
+                    if let Err(e) = scan.await {
+                        // A bug in a scan must not leave the app "scanning" for ever.
+                        store.log_redacted("error", &format!("Scan failed: {e}")).await;
+                        store.status.write().await.scanning = false;
+                        store.broadcast_status().await;
+                        store.engine.reconcile(&store).await;
+                    }
                 });
                 self.snapshot_json().await
             }
             RpcRequest::CancelScan => {
-                self.scan_cancel.store(true, Ordering::SeqCst);
+                self.scan_cancel.press();
                 self.snapshot_json().await
             }
             RpcRequest::ImportVpn { link_or_url } => {
@@ -601,7 +651,8 @@ impl ServiceStateStore {
                 let _ = std::fs::create_dir_all(&dir);
                 let out_path = dir.join(format!("reopen-diagnostics-{ts}.zip"));
                 let st = self.status.read().await.clone();
-                let mut logs = self.logs.read().await.clone();
+                let mut logs = log_tail(&self.engine.paths.logs_dir().join("service.log"));
+                logs.extend(self.logs.read().await.iter().cloned());
                 logs.push(format!("[engine] {}", self.engine.running_summary().await));
                 logs.extend(self.engine.snapshot_tail().await);
                 export_diagnostics_zip(&out_path, &st, &logs)
@@ -618,7 +669,8 @@ impl ServiceStateStore {
             }
             RpcRequest::ResetAll { keep_vpn } => {
                 self.log_redacted("info", "Resetting all Reopen settings").await;
-                self.scan_cancel.store(true, Ordering::SeqCst);
+                self.scan_cancel.press();
+                self.engine.check_stop.press();
                 {
                     let mut p = self.persisted.write().await;
                     let profile = p.current_profile.clone();
@@ -654,11 +706,13 @@ where
 {
     let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
-    let mut line = String::new();
+    let mut line = Vec::new();
 
     loop {
         line.clear();
-        match reader.read_line(&mut line).await {
+        // Never more than one frame in memory, however long the line is.
+        let mut frame = (&mut reader).take(MAX_FRAME_BYTES as u64 + 1);
+        match frame.read_until(b'\n', &mut line).await {
             Ok(0) | Err(_) => break,
             Ok(n) if n > MAX_FRAME_BYTES => {
                 let resp = RpcResponse {
@@ -672,11 +726,13 @@ where
                 break;
             }
             Ok(_) => {
-                let parsed: Result<RpcEnvelope, _> = serde_json::from_str(&line);
-                let (resp, subscribe) = match parsed {
+                let parsed: Result<RpcEnvelope, _> = serde_json::from_slice(&line);
+                let (resp, events) = match parsed {
                     Ok(env) => {
-                        let is_sub = matches!(env.request, RpcRequest::SubscribeEvents);
-                        (store.handle_request(env).await, is_sub)
+                        // Before the answer, so that nothing that happens in between is missed.
+                        let events = matches!(env.request, RpcRequest::SubscribeEvents)
+                            .then(|| store.events.subscribe());
+                        (store.handle_request(env).await, events)
                     }
                     Err(_) => (
                         RpcResponse {
@@ -684,7 +740,7 @@ where
                             result: None,
                             error: Some(RpcError::new(ErrorCode::InvalidArgument, None)),
                         },
-                        false,
+                        None,
                     ),
                 };
 
@@ -695,14 +751,13 @@ where
                     let _ = write_half.flush().await;
                 }
 
-                if subscribe {
-                    let mut rx = store.events.subscribe();
+                if let Some(mut rx) = events {
                     loop {
                         let evt = match rx.recv().await {
                             Ok(evt) => evt,
                             // Slow client: skip the backlog and send the current state instead.
                             Err(broadcast::error::RecvError::Lagged(_)) => {
-                                ServiceEvent::StatusChanged(store.status.read().await.clone())
+                                ServiceEvent::StatusChanged(store.shown_status().await)
                             }
                             Err(broadcast::error::RecvError::Closed) => break,
                         };
@@ -833,6 +888,58 @@ mod tests {
         assert!(resp.error.is_none());
         let st: SystemStatus = serde_json::from_value(resp.result.unwrap()).unwrap();
         assert_eq!(st.custom_domains[0].domain, "example.org");
+    }
+
+    #[tokio::test]
+    async fn an_endless_line_is_refused_without_reading_it_all() {
+        let store = ServiceStateStore::new();
+        let (client, server) = tokio::io::duplex(8192);
+        let served = tokio::spawn(handle_stream(server, store));
+        let (read, mut write) = tokio::io::split(client);
+        let flood = tokio::spawn(async move {
+            let chunk = vec![b'x'; 64 * 1024];
+            // Ends with an error as soon as the server hangs up.
+            while write.write_all(&chunk).await.is_ok() {}
+        });
+        let mut answer = String::new();
+        BufReader::new(read).read_line(&mut answer).await.unwrap();
+        let resp: RpcResponse = serde_json::from_str(&answer).unwrap();
+        assert_eq!(resp.error.unwrap().code, ErrorCode::InvalidArgument);
+        tokio::time::timeout(Duration::from_secs(5), served).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), flood).await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn damaged_vpn_data_falls_back_to_the_previous_version() {
+        let dir = std::env::temp_dir().join(format!("reopen-vault-{}", std::process::id()));
+        let path = dir.join("vault.bin");
+        assert!(read_vault(&path).is_none());
+        let sealed = |url: &str| {
+            let payload = VpnVaultPayload { subscription_url: Some(url.into()), servers: Vec::new() };
+            dpapi::protect_bytes(&serde_json::to_vec(&payload).unwrap()).unwrap()
+        };
+        let (first, second) = (sealed("https://one.example"), sealed("https://two.example"));
+        write_with_backup(&path, &first).unwrap();
+        write_with_backup(&path, &second).unwrap();
+        assert_eq!(read_vault(&path), Some(second));
+        std::fs::write(&path, vec![0u8; 100]).unwrap();
+        assert_eq!(read_vault(&path), Some(first));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn diagnostics_get_the_end_of_the_log_file() {
+        let path = std::env::temp_dir().join(format!("reopen-log-tail-{}.log", std::process::id()));
+        assert!(log_tail(&path).is_empty());
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        assert_eq!(log_tail(&path), ["[file] one", "[file] two"]);
+        let long: String = (0..60_000).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(&path, &long).unwrap();
+        let tail = log_tail(&path);
+        assert!(tail.len() < 60_000);
+        assert_eq!(tail.last().unwrap(), "[file] line 59999");
+        assert!(tail[0].starts_with("[file] line "));
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::test]

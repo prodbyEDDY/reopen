@@ -1867,6 +1867,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-native-certs",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -3499,7 +3500,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reopen-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3522,11 +3523,12 @@ dependencies = [
 
 [[package]]
 name = "reopen-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "reopen-core",
  "reopen-ipc",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tauri",
@@ -3543,7 +3545,7 @@ dependencies = [
 
 [[package]]
 name = "reopen-ipc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "serde",
@@ -3553,20 +3555,25 @@ dependencies = [
 
 [[package]]
 name = "reopen-service"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "futures-util",
  "hex",
+ "httparse",
  "regex",
  "reopen-core",
  "reopen-ipc",
  "reqwest 0.12.28",
  "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
+ "static_vcruntime",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -3596,6 +3603,7 @@ dependencies = [
  "pin-project-lite",
  "quinn",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "serde",
  "serde_json",

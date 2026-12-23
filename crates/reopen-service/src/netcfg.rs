@@ -1,15 +1,11 @@
-//! Windows network configuration helpers used by the engine:
-//! adapter/DNS snapshot capture, execution of the DNS command plans from `reopen_core::dns`,
-//! network fingerprint (gateway MAC) and interface index lookup for the sing-box TUN.
+//! Changes to the Windows network configuration: DNS commands from `reopen_core::dns` and the
+//! WinDivert driver. What the network looks like is read in `adapters`.
 //!
 //! Every external program is started by absolute path from `%SystemRoot%\System32`
 //! with `CREATE_NO_WINDOW`, never through a shell, and with fixed argument vectors.
 
-use reopen_core::dns::{
-    AdapterDnsBackup, DnsCommandRunner, DnsError, DnsSnapshot, SystemCommandSpec,
-};
-use serde::Deserialize;
-use std::net::IpAddr;
+use reopen_core::dns::{DnsCommandRunner, DnsError, SystemCommandSpec};
+use reopen_core::strategy::PortRange;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -28,8 +24,6 @@ fn resolve_program(program: &str) -> Result<PathBuf, DnsError> {
     let path = match program {
         "netsh" => sys.join("netsh.exe"),
         "ipconfig" => sys.join("ipconfig.exe"),
-        "sc" => sys.join("sc.exe"),
-        "powershell" => sys.join("WindowsPowerShell").join("v1.0").join("powershell.exe"),
         other => {
             return Err(DnsError::CommandFailed(format!(
                 "program `{other}` is not allowed"
@@ -115,32 +109,13 @@ fn decode_console(bytes: &[u8]) -> String {
         .unwrap_or_else(|_| bytes.iter().map(|&b| if b < 0x80 { b as char } else { '?' }).collect())
 }
 
-fn run_powershell(script: &str) -> Result<String, DnsError> {
-    let args = vec![
-        "-NoProfile".to_string(),
-        "-NonInteractive".to_string(),
-        "-ExecutionPolicy".to_string(),
-        "Bypass".to_string(),
-        "-Command".to_string(),
-        format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; {script}"),
-    ];
-    let (ok, out) = run_hidden("powershell", &args)?;
-    if !ok {
-        return Err(DnsError::CommandFailed("powershell script failed".into()));
-    }
-    Ok(out)
-}
-
 /// Executes DNS command plans for real. The plan itself is produced by `reopen_core::dns`.
 pub struct SystemDnsRunner;
 
 impl DnsCommandRunner for SystemDnsRunner {
     fn run(&self, cmd: &SystemCommandSpec) -> Result<String, DnsError> {
         let (ok, out) = run_hidden(&cmd.program, &cmd.args)?;
-        let is_doh_template = cmd.args.iter().any(|a| a == "encryption");
-        if !ok && !is_doh_template {
-            // `netsh dns add encryption` fails on Windows 10 or when the template already
-            // exists — that is not fatal. Everything else is.
+        if !ok {
             return Err(DnsError::CommandFailed(format!(
                 "{} {} -> {}",
                 cmd.program,
@@ -150,207 +125,6 @@ impl DnsCommandRunner for SystemDnsRunner {
         }
         Ok(out)
     }
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct AdapterInfo {
-    pub name: String,
-    pub index: u32,
-    #[serde(default)]
-    pub guid: String,
-    /// Static IPv4 DNS servers (registry `NameServer`), empty when DHCP.
-    #[serde(default)]
-    pub v4: String,
-    /// DHCP-provided IPv4 DNS servers (registry `DhcpNameServer`).
-    #[serde(default)]
-    pub v4dhcp: String,
-    #[serde(default)]
-    pub v6: String,
-    #[serde(default)]
-    pub v6dhcp: String,
-    #[serde(default)]
-    pub gw: String,
-    #[serde(default)]
-    pub mac: String,
-    #[serde(default)]
-    pub desc: String,
-    /// First IPv4 address of the adapter (used to send checks outside our own TUN).
-    #[serde(default)]
-    pub ip4: String,
-}
-
-fn split_servers(raw: &str) -> Vec<String> {
-    raw.split([',', ' ', ';'])
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .filter(|s| s.parse::<IpAddr>().is_ok())
-        .map(|s| s.to_string())
-        .collect()
-}
-
-impl AdapterInfo {
-    pub fn static_v4(&self) -> Vec<String> {
-        split_servers(&self.v4)
-    }
-    pub fn static_v6(&self) -> Vec<String> {
-        split_servers(&self.v6)
-    }
-    /// The resolvers the ISP/router actually gave this adapter (static ones win).
-    pub fn isp_resolvers_v4(&self) -> Vec<IpAddr> {
-        let st = self.static_v4();
-        let list = if st.is_empty() { split_servers(&self.v4dhcp) } else { st };
-        list.iter().filter_map(|s| s.parse().ok()).collect()
-    }
-    fn is_own_tunnel(&self) -> bool {
-        let n = self.name.to_ascii_lowercase();
-        let d = self.desc.to_ascii_lowercase();
-        n == reopen_core::singbox::TUN_INTERFACE_NAME.to_ascii_lowercase()
-            || d.contains("wintun") && n.contains("reopen")
-    }
-}
-
-const ADAPTERS_SCRIPT: &str = r#"
-$ErrorActionPreference='SilentlyContinue'
-$out=@()
-foreach($c in Get-NetIPConfiguration) {
-  if ($c.NetAdapter.Status -ne 'Up') { continue }
-  if (-not ($c.IPv4DefaultGateway -or $c.IPv6DefaultGateway)) { continue }
-  $g=$c.NetAdapter.InterfaceGuid
-  $p4=Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$g"
-  $p6=Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces\$g"
-  $gw=($c.IPv4DefaultGateway | Select-Object -First 1).NextHop
-  $mac=''
-  if ($gw) {
-    try { [void](New-Object System.Net.NetworkInformation.Ping).Send($gw, 300) } catch {}
-    $mac=(Get-NetNeighbor -IPAddress $gw | Where-Object { $_.State -ne 'Unreachable' } | Select-Object -First 1).LinkLayerAddress
-  }
-  $ip4=($c.IPv4Address | Select-Object -First 1).IPAddress
-  $out+=[pscustomobject]@{name=[string]$c.InterfaceAlias;index=[int]$c.InterfaceIndex;guid=[string]$g;v4=[string]$p4.NameServer;v4dhcp=[string]$p4.DhcpNameServer;v6=[string]$p6.NameServer;v6dhcp=[string]$p6.DhcpNameServer;gw=[string]$gw;mac=[string]$mac;desc=[string]$c.NetAdapter.InterfaceDescription;ip4=[string]$ip4}
-}
-ConvertTo-Json -InputObject @($out) -Compress
-"#;
-
-/// Lists active adapters that have a default route (our own TUN excluded).
-pub fn list_active_adapters() -> Result<Vec<AdapterInfo>, DnsError> {
-    let raw = run_powershell(ADAPTERS_SCRIPT)?;
-    let json_start = raw.find('[').unwrap_or(0);
-    let list: Vec<AdapterInfo> = serde_json::from_str(raw[json_start..].trim())
-        .map_err(|e| DnsError::CommandFailed(format!("adapter json: {e}")))?;
-    Ok(list.into_iter().filter(|a| !a.is_own_tunnel()).collect())
-}
-
-/// Builds a DNS snapshot of the given adapters before Safe DNS is applied.
-pub fn snapshot_from_adapters(adapters: &[AdapterInfo]) -> DnsSnapshot {
-    DnsSnapshot {
-        captured_at: chrono::Utc::now(),
-        applied_safe_dns: false,
-        adapters: adapters
-            .iter()
-            .map(|a| {
-                let v4 = a.static_v4();
-                let v6 = a.static_v6();
-                AdapterDnsBackup {
-                    name: a.name.clone(),
-                    ipv4_dhcp: v4.is_empty(),
-                    ipv4_servers: v4,
-                    ipv6_dhcp: v6.is_empty(),
-                    ipv6_servers: v6,
-                }
-            })
-            .collect(),
-    }
-}
-
-/// Returns (gateway MAC, SSID) of the primary adapter for the anonymous network profile id.
-pub fn network_fingerprint(adapters: &[AdapterInfo]) -> (String, String) {
-    let primary = adapters
-        .iter()
-        .find(|a| !a.gw.is_empty())
-        .or_else(|| adapters.first());
-    let mac = primary
-        .map(|a| if a.mac.is_empty() { a.gw.clone() } else { a.mac.clone() })
-        .unwrap_or_default();
-    (mac, current_ssid().unwrap_or_default())
-}
-
-/// Best effort: SSID of the connected Wi-Fi (may be unavailable without location permission).
-pub fn current_ssid() -> Option<String> {
-    let (_, out) = run_hidden(
-        "netsh",
-        &["wlan".into(), "show".into(), "interfaces".into()],
-    )
-    .ok()?;
-    for line in out.lines() {
-        let t = line.trim();
-        if let Some(rest) = t.strip_prefix("SSID") {
-            if let Some((_, v)) = rest.split_once(':') {
-                let v = v.trim();
-                if !v.is_empty() {
-                    return Some(v.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Interface index by alias via Win32 (ConvertInterfaceAliasToLuid → index). Fast, no PowerShell.
-#[cfg(windows)]
-pub fn interface_index_fast(alias: &str) -> Option<u32> {
-    use windows_sys::Win32::NetworkManagement::IpHelper::{
-        ConvertInterfaceAliasToLuid, ConvertInterfaceLuidToIndex,
-    };
-    use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
-    let wide: Vec<u16> = alias.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut luid: NET_LUID_LH = unsafe { std::mem::zeroed() };
-    if unsafe { ConvertInterfaceAliasToLuid(wide.as_ptr(), &mut luid) } != 0 {
-        return None;
-    }
-    let mut index: u32 = 0;
-    if unsafe { ConvertInterfaceLuidToIndex(&luid, &mut index) } != 0 {
-        return None;
-    }
-    (index != 0).then_some(index)
-}
-
-#[cfg(not(windows))]
-pub fn interface_index_fast(_alias: &str) -> Option<u32> {
-    None
-}
-
-/// Interface index of an adapter by alias (used to exclude the sing-box TUN from WinDivert).
-pub fn interface_index_by_alias(alias: &str) -> Option<u32> {
-    if !alias
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return None;
-    }
-    let script = format!(
-        "$a=Get-NetAdapter -Name '{alias}' -ErrorAction SilentlyContinue; if ($a) {{ $a.ifIndex }}"
-    );
-    run_powershell(&script)
-        .ok()
-        .and_then(|s| s.trim().lines().last().and_then(|l| l.trim().parse().ok()))
-}
-
-/// Lower-cased "name|description" of every adapter that is Up (excluding our own TUN).
-pub fn up_adapter_labels() -> Vec<String> {
-    let script = "Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { $_.Name + '|' + $_.InterfaceDescription }";
-    run_powershell(script)
-        .map(|out| {
-            out.lines()
-                .map(|l| l.trim().to_ascii_lowercase())
-                .filter(|l| !l.is_empty())
-                .filter(|l| {
-                    !l.starts_with(&format!(
-                        "{}|",
-                        reopen_core::singbox::TUN_INTERFACE_NAME.to_ascii_lowercase()
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// VPN clients run a background service even when disconnected (WARP `warp-svc`, WireGuard
@@ -366,18 +140,83 @@ pub fn vpn_process_has_active_tunnel(process_name: &str, up_labels: &[String]) -
     up_labels.iter().any(|l| keys.iter().any(|k| l.contains(k)))
 }
 
-/// System UI culture (e.g. `ru-RU`, `vi-VN`) — last-resort country hint (Section 6.5).
-pub fn system_locale() -> Option<String> {
-    run_powershell("[System.Globalization.CultureInfo]::InstalledUICulture.Name")
+/// Ports that Windows hands out to programs for outgoing TCP connections.
+pub fn dynamic_tcp_ports() -> PortRange {
+    let args = ["interface", "ipv4", "show", "dynamicport", "tcp"].map(String::from);
+    run_hidden("netsh", &args)
         .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .and_then(|(_, out)| parse_dynamic_ports(&out))
+        .unwrap_or(PortRange { first: 49_152, last: u16::MAX })
 }
 
-/// Stops the WinDivert driver service (used by game mode and on shutdown).
-/// Errors are ignored: the driver may already be unloaded or used by someone else.
-pub fn stop_windivert_driver() {
-    let _ = run_hidden("sc", &["stop".into(), "WinDivert".into()]);
+/// The labels are translated, the order is not: first port, then how many.
+fn parse_dynamic_ports(out: &str) -> Option<PortRange> {
+    let mut numbers = out
+        .lines()
+        .filter_map(|l| l.rsplit_once(':'))
+        .filter_map(|(_, value)| value.trim().parse::<u32>().ok());
+    let (first, count) = (numbers.next()?, numbers.next()?);
+    let last = (first + count).checked_sub(1)?;
+    Some(PortRange { first: u16::try_from(first).ok()?, last: u16::try_from(last).ok()? })
+}
+
+/// Unloads the WinDivert driver (game mode, upgrade, uninstall) and waits until it is gone.
+/// Returns `false` if it is still loaded: another program keeps it open.
+#[cfg(windows)]
+pub fn stop_windivert_driver() -> bool {
+    use std::time::{Duration, Instant};
+    use windows_service::service::{ServiceAccess, ServiceState};
+    use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
+    let Ok(manager) = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT) else {
+        return false;
+    };
+    let Ok(driver) = manager.open_service("WinDivert", ServiceAccess::QUERY_STATUS | ServiceAccess::STOP)
+    else {
+        return true; // not loaded
+    };
+    let _ = driver.stop();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        match driver.query_status() {
+            Ok(st) if st.current_state == ServiceState::Stopped => return true,
+            Ok(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn stop_windivert_driver() -> bool {
+    true
+}
+
+/// Another bypass tool that was simply deleted leaves its driver registered, and then WinDivert
+/// cannot start from anywhere: Windows keeps looking for the deleted file. Removes such an entry
+/// and returns `true`.
+#[cfg(windows)]
+pub fn remove_dead_windivert_entry() -> bool {
+    use windows_service::service::{ServiceAccess, ServiceState};
+    use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
+    let access = ServiceAccess::QUERY_STATUS | ServiceAccess::QUERY_CONFIG | ServiceAccess::DELETE;
+    let Ok(driver) = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        .and_then(|m| m.open_service("WinDivert", access))
+    else {
+        return false;
+    };
+    let stopped = driver.query_status().is_ok_and(|s| s.current_state == ServiceState::Stopped);
+    let Ok(config) = driver.query_config() else { return false };
+    let path = config.executable_path.to_string_lossy().trim_matches('"').to_string();
+    let file = path.strip_prefix(r"\??\").unwrap_or(&path);
+    let dead = stopped && !file.is_empty() && !std::path::Path::new(file).exists();
+    if dead {
+        tracing::warn!("removing the WinDivert entry of a deleted program");
+    }
+    dead && driver.delete().is_ok()
+}
+
+#[cfg(not(windows))]
+pub fn remove_dead_windivert_entry() -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -385,26 +224,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_adapter_json_and_builds_snapshot() {
-        let raw = r#"[{"name":"Wi-Fi","index":12,"guid":"{X}","v4":"","v4dhcp":"192.168.1.1","v6":"","v6dhcp":"fe80::1","gw":"192.168.1.1","mac":"aa-bb-cc-dd-ee-ff","desc":"Intel"},
-                     {"name":"Ethernet 2","index":5,"v4":"10.0.0.53,10.0.0.54","v6":"","gw":"10.0.0.1"}]"#;
-        let list: Vec<AdapterInfo> = serde_json::from_str(raw).unwrap();
-        let snap = snapshot_from_adapters(&list);
-        assert!(snap.adapters[0].ipv4_dhcp);
-        assert!(snap.adapters[0].ipv6_dhcp);
-        assert_eq!(
-            list[0].isp_resolvers_v4(),
-            vec!["192.168.1.1".parse::<IpAddr>().unwrap()]
-        );
-        assert!(!snap.adapters[1].ipv4_dhcp);
-        assert_eq!(snap.adapters[1].ipv4_servers, vec!["10.0.0.53", "10.0.0.54"]);
-        let (mac, _) = network_fingerprint(&list);
-        assert_eq!(mac, "aa-bb-cc-dd-ee-ff");
-    }
-
-    #[test]
     fn only_allowlisted_programs_can_run() {
         assert!(run_hidden("cmd", &["/c".into(), "whoami".into()]).is_err());
+        assert!(run_hidden("powershell", &[]).is_err());
         assert!(resolve_program("netsh").is_ok());
     }
 
@@ -418,8 +240,16 @@ mod tests {
     }
 
     #[test]
-    fn win32_interface_lookup_handles_missing_adapter() {
-        assert_eq!(interface_index_fast("ReopenTun-does-not-exist-42"), None);
+    fn dynamic_ports_are_read_in_any_language() {
+        let en = "\r\nProtocol tcp Dynamic Port Range\r\n-----\r\nStart Port      : 49152\r\nNumber of Ports : 16384\r\n";
+        assert_eq!(parse_dynamic_ports(en), Some(PortRange { first: 49_152, last: 65_535 }));
+        // Cyrillic in the OEM code page is decoded as question marks.
+        let ru = "???????? tcp\r\n????????? ????      : 1025\r\n?????????? ?????? : 64510\r\n";
+        assert_eq!(parse_dynamic_ports(ru), Some(PortRange { first: 1025, last: 65_534 }));
+        assert_eq!(parse_dynamic_ports("nothing useful"), None);
+        assert_eq!(parse_dynamic_ports("a : 60000\nb : 60000"), None);
+        #[cfg(windows)]
+        assert!(dynamic_tcp_ports().first > 0);
     }
 
     #[test]
@@ -427,10 +257,5 @@ mod tests {
         let (ok, out) = run_hidden("ipconfig", &["/?".into()]).unwrap();
         let _ = ok;
         assert!(!out.is_empty());
-    }
-
-    #[test]
-    fn interface_alias_is_sanitized() {
-        assert_eq!(interface_index_by_alias("x'; Remove-Item C:\\ -Recurse; '"), None);
     }
 }

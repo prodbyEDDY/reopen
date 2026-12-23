@@ -18,6 +18,9 @@ use tauri::{
 use tauri_plugin_deep_link::DeepLinkExt;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+mod clipboard;
+#[cfg(windows)]
+mod elevate;
 mod updates;
 
 static NEXT_RPC_ID: AtomicU64 = AtomicU64::new(1);
@@ -174,12 +177,17 @@ async fn send_pipe_rpc(request: RpcRequest) -> Result<serde_json::Value, String>
 }
 
 /// Every mutating command returns the fresh `SystemStatus`; the desktop side also applies
-/// the bits the SYSTEM service cannot (per-user autostart).
+/// the bits the SYSTEM service cannot (per-user autostart, app updates).
 async fn rpc_status(request: RpcRequest) -> Result<SystemStatus, String> {
     let val = send_pipe_rpc(request).await?;
     let st: SystemStatus = serde_json::from_value(val).map_err(|_| internal_err())?;
-    autostart::sync(st.settings.autostart);
+    apply_settings(&st.settings);
     Ok(st)
+}
+
+fn apply_settings(settings: &AppSettings) {
+    autostart::sync(settings.autostart);
+    updates::sync_mode(&settings.update_mode);
 }
 
 // ---------------------------------------------------------------------------------- autostart
@@ -273,89 +281,18 @@ fn find_service_binary() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Starts a program through the UAC prompt (`runas`) and waits for it.
-#[cfg(windows)]
-mod elevate {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
-    use std::time::Duration;
-    use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
-        HWND, WAIT_OBJECT_0,
-    };
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-    use windows_sys::Win32::UI::Shell::{
-        ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
-
-    #[derive(Debug)]
-    pub enum ElevateError {
-        /// The user answered "No" in the UAC prompt.
-        Cancelled,
-        NotFound,
-        /// Could not start, timed out, or the exit code could not be read.
-        Failed,
+/// HWND of the main window (0 = none): a UAC prompt that belongs to it comes to the front.
+fn main_window_handle(app: &AppHandle) -> isize {
+    #[cfg(windows)]
+    {
+        app.get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map_or(0, |hwnd| hwnd.0 as isize)
     }
-
-    fn wide(s: &OsStr) -> Vec<u16> {
-        s.encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    /// Runs `exe params` elevated (hidden window) and returns its exit code. `exe` and `params`
-    /// are fixed by the caller — never built from user-controlled text. `owner` is the HWND
-    /// the UAC prompt belongs to (0 = none).
-    pub fn run_elevated(
-        exe: &Path,
-        params: &str,
-        owner: isize,
-        timeout: Duration,
-    ) -> Result<u32, ElevateError> {
-        let verb = wide(OsStr::new("runas"));
-        let file = wide(exe.as_os_str());
-        let parameters = wide(OsStr::new(params));
-        let directory = exe.parent().map(|d| wide(d.as_os_str()));
-
-        // SAFETY: SHELLEXECUTEINFOW is a plain C struct; all-zero is its documented default.
-        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-        info.hwnd = owner as HWND;
-        info.lpVerb = verb.as_ptr();
-        info.lpFile = file.as_ptr();
-        info.lpParameters = parameters.as_ptr();
-        info.lpDirectory = directory.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
-        info.nShow = SW_HIDE;
-
-        // SAFETY: every string pointer in `info` is a NUL-terminated buffer alive for the call.
-        if unsafe { ShellExecuteExW(&mut info) } == 0 {
-            // SAFETY: plain thread-local error read right after the failed call.
-            return Err(match unsafe { GetLastError() } {
-                ERROR_CANCELLED => ElevateError::Cancelled,
-                ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => ElevateError::NotFound,
-                _ => ElevateError::Failed,
-            });
-        }
-        let process = info.hProcess;
-        if process.is_null() {
-            return Err(ElevateError::Failed);
-        }
-        let wait_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
-        // SAFETY: `process` is the process handle ShellExecuteExW handed to us
-        // (SEE_MASK_NOCLOSEPROCESS); it is closed exactly once below.
-        unsafe {
-            let mut code = 0u32;
-            let result = if WaitForSingleObject(process, wait_ms) == WAIT_OBJECT_0
-                && GetExitCodeProcess(process, &mut code) != 0
-            {
-                Ok(code)
-            } else {
-                Err(ElevateError::Failed)
-            };
-            CloseHandle(process);
-            result
-        }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        0
     }
 }
 
@@ -794,13 +731,9 @@ async fn repair_service_elevated(app: AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     {
         let exe = find_service_binary().ok_or_else(|| SERVICE_BINARY_MISSING.to_string())?;
-        // Owned by the main window so the UAC prompt comes to the front.
-        let owner = app
-            .get_webview_window("main")
-            .and_then(|w| w.hwnd().ok())
-            .map_or(0, |hwnd| hwnd.0 as isize);
+        let owner = main_window_handle(&app);
         let outcome = tauri::async_runtime::spawn_blocking(move || {
-            elevate::run_elevated(&exe, "--repair", owner, REPAIR_TIMEOUT)
+            elevate::run(&exe, "--repair", owner, REPAIR_TIMEOUT)
         })
         .await
         .map_err(|_| REPAIR_FAILED.to_string())?;
@@ -842,8 +775,7 @@ fn toggle_tray_popup(app: &AppHandle) {
 fn accept_deep_links(app: &AppHandle, urls: Vec<String>) {
     let link = urls
         .into_iter()
-        .filter(|u| u.len() <= 16 * 1024 && u.to_ascii_lowercase().starts_with("reopen://"))
-        .last();
+        .rfind(|u| u.len() <= 16 * 1024 && u.to_ascii_lowercase().starts_with("reopen://"));
     let Some(link) = link else { return };
     if let Some(pending) = app.try_state::<PendingDeepLink>() {
         if let Ok(mut slot) = pending.0.lock() {
@@ -906,7 +838,7 @@ async fn run_event_subscription_loop(app: AppHandle) {
                                                 serde_json::from_str::<ServiceEvent>(&line)
                                             {
                                                 if let ServiceEvent::StatusChanged(ref st) = evt {
-                                                    autostart::sync(st.settings.autostart);
+                                                    apply_settings(&st.settings);
                                                 }
                                                 let _ = app.emit("reopen:service-event", evt);
                                             }
@@ -1048,6 +980,7 @@ pub fn run() {
             });
 
             // New version from GitHub Releases: checked at most once a day.
+            updates::init(app.handle());
             let update_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 updates::run_update_loop(update_app).await;
@@ -1089,12 +1022,14 @@ pub fn run() {
             ipc_reset_all,
             reveal_exported_file,
             take_pending_deep_link,
+            clipboard::clipboard_vpn_link,
             show_os_notification,
             update_tray,
             show_main_window,
             repair_service_elevated,
             updates::update_status,
-            updates::update_download,
+            updates::update_take_result,
+            updates::update_check,
             updates::update_install
         ])
         .run(tauri::generate_context!())

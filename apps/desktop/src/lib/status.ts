@@ -34,7 +34,6 @@ export function isBypassRunning(status: SystemStatus): boolean {
     status.bypass_on &&
     !status.game_pause_active &&
     !status.bypass_error &&
-    !status.scanning &&
     !isBypassBinaryMissing(status)
   );
 }
@@ -44,10 +43,12 @@ export function isVpnRunning(status: SystemStatus): boolean {
   return status.vpn_on && status.vpn_configured && !status.vpn_error && !isVpnBinaryMissing(status);
 }
 
-export type TileStatus = 'works' | 'vpn_works' | 'needs_vpn' | 'failed' | 'idle';
+export type TileStatus = 'works' | 'vpn_works' | 'needs_vpn' | 'failed' | 'checking' | 'idle';
 
 export function getTileStatus(status: SystemStatus, rt: ServiceRuntimeStatus | undefined): TileStatus {
   if (!rt || rt.state === 'disabled') return 'idle';
+  // A background check is looking for a new way to open it.
+  if (rt.state === 'scanning') return 'checking';
   if (isVpnRoute(rt)) return isVpnRunning(status) ? 'vpn_works' : 'needs_vpn';
   if (rt.state === 'direct') return 'works';
   if (rt.state === 'ok') return isBypassRunning(status) ? 'works' : 'idle';
@@ -167,6 +168,8 @@ const VPN_ERROR_ACTIONS: Record<string, VpnErrorAction> = {
   protocol_blocked: 'openVpn',
   // No server answers: pick another one or get a fresh server list.
   server_unreachable: 'refreshSub',
+  // VPN servers refuse a client whose clock is off by more than a minute or so.
+  clock_wrong: 'retry',
 };
 
 const has = (map: Record<string, unknown>, code: string) => Object.prototype.hasOwnProperty.call(map, code);

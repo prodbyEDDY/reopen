@@ -444,9 +444,8 @@ pub fn generate_singbox_config(
     let mut endpoints: Vec<Value> = Vec::new();
     let auto = opts.selected_server_id == "auto";
     let pool = prepare_servers(servers, auto);
-    let used_servers: Vec<VpnServerConfig>;
 
-    if auto && pool.len() > 1 {
+    let used_servers: Vec<VpnServerConfig> = if auto && pool.len() > 1 {
         let mut member_tags = Vec::new();
         for srv in &pool {
             member_tags.push(srv.id.clone());
@@ -468,7 +467,7 @@ pub fn generate_singbox_config(
                 "interrupt_exist_connections": false
             }),
         );
-        used_servers = pool;
+        pool
     } else {
         let chosen = if auto {
             pool.first().ok_or(SingboxConfigError::NoServers)?.clone()
@@ -485,8 +484,8 @@ pub fn generate_singbox_config(
             CompiledNode::Outbound(v) => outbounds.push(v),
             CompiledNode::Endpoint(v) => endpoints.push(v),
         }
-        used_servers = vec![chosen];
-    }
+        vec![chosen]
+    };
 
     outbounds.push(json!({
         "type": "direct",
@@ -825,7 +824,7 @@ mod tests {
         .unwrap();
 
         let cfg_ru_direct = generate_singbox_config(
-            &[wg.clone()],
+            std::slice::from_ref(&wg),
             &SingboxGenOptions {
                 scope: VpnScope::All,
                 ru_direct: true,
@@ -846,7 +845,7 @@ mod tests {
             .all(|o| o["type"] != "wireguard"));
 
         let cfg_all_proxy = generate_singbox_config(
-            &[wg.clone()],
+            std::slice::from_ref(&wg),
             &SingboxGenOptions {
                 scope: VpnScope::All,
                 ru_direct: false,

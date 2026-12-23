@@ -28,7 +28,7 @@ pub enum VpnParseError {
     Invalid(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TlsConfig {
     pub enabled: bool,
     pub server_name: Option<String>,
@@ -39,22 +39,6 @@ pub struct TlsConfig {
     pub reality_short_id: Option<String>,
     pub disable_sni: bool,
     pub ech_config: Option<String>,
-}
-
-impl Default for TlsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            server_name: None,
-            insecure: false,
-            alpn: Vec::new(),
-            utls_fingerprint: None,
-            reality_public_key: None,
-            reality_short_id: None,
-            disable_sni: false,
-            ech_config: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -575,7 +559,8 @@ fn check_tls_compat(srv: &VpnServerConfig, tls: &TlsConfig) -> Result<(), VpnPar
             return Err(compat_err(srv, "invalid REALITY public key"));
         }
         let sid = tls.reality_short_id.as_deref().unwrap_or("");
-        let sid_ok = sid.len() <= 16 && sid.len() % 2 == 0 && sid.chars().all(|c| c.is_ascii_hexdigit());
+        let sid_ok =
+            sid.len() <= 16 && sid.len().is_multiple_of(2) && sid.chars().all(|c| c.is_ascii_hexdigit());
         if !sid_ok {
             return Err(compat_err(srv, "invalid REALITY short id"));
         }
@@ -1299,7 +1284,7 @@ fn parse_hysteria2(uri: &str) -> Result<VpnServerConfig, VpnParseError> {
     let mut inline_mports: Option<String> = None;
     let parse_target = if let Some(after_scheme) = normalized.strip_prefix("hysteria2://") {
         let auth_end = after_scheme
-            .find(|c| c == '/' || c == '?' || c == '#')
+            .find(['/', '?', '#'])
             .unwrap_or(after_scheme.len());
         let auth = &after_scheme[..auth_end];
         let rest = &after_scheme[auth_end..];

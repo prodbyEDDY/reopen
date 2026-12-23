@@ -37,7 +37,6 @@ pub struct FileHashEntry {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ZapretManifest {
     pub winws2_version: String,
-    pub commit: String,
     pub files: BTreeMap<String, FileHashEntry>,
 }
 

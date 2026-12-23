@@ -17,11 +17,17 @@ export const IPC_ERROR_CODES = [
   'network_offline',
   'whitelist_mode',
   'conflict_detected',
+  'game_paused',
   'catalog_signature_invalid',
   // Desktop-side (src-tauri) results of the elevated service repair.
   'repair_cancelled',
   'repair_failed',
   'service_binary_missing',
+  // Desktop-side results of the app update (updates.rs).
+  'update_check_failed',
+  'update_download_failed',
+  'update_install_failed',
+  'update_install_cancelled',
   'internal',
 ] as const;
 
@@ -33,6 +39,10 @@ const PLAIN_REJECTIONS: Record<string, IpcErrorCode> = {
   REPAIR_CANCELLED: 'repair_cancelled',
   REPAIR_FAILED: 'repair_failed',
   SERVICE_BINARY_MISSING: 'service_binary_missing',
+  check_failed: 'update_check_failed',
+  download_failed: 'update_download_failed',
+  install_failed: 'update_install_failed',
+  install_cancelled: 'update_install_cancelled',
 };
 
 export class IpcError extends Error {

@@ -35,11 +35,22 @@ function run(cmd, cmdArgs, opts = {}) {
   if (res.status !== 0) fail(`${cmd} ${cmdArgs.join(' ')} exited with ${res.status}`);
 }
 
-const conf = JSON.parse(readFileSync(join(root, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'));
-const version = conf.version;
+const readJson = (path) => JSON.parse(readFileSync(join(root, path), 'utf8'));
+const version = readJson('apps/desktop/src-tauri/tauri.conf.json').version;
 const tag = `v${version}`;
 const publish = !flag('--no-publish');
 const notesPath = option('--notes');
+
+// The service takes its version from Cargo.toml and the app from tauri.conf.json: when they differ,
+// every updated copy would complain that its service was not updated.
+const versions = {
+  'Cargo.toml': readFileSync(join(root, 'Cargo.toml'), 'utf8').match(/\[workspace\.package\]\s*version = "([^"]+)"/)?.[1],
+  'package.json': readJson('package.json').version,
+  'apps/desktop/package.json': readJson('apps/desktop/package.json').version,
+};
+for (const [file, found] of Object.entries(versions)) {
+  if (found !== version) fail(`${file} has version ${found}, tauri.conf.json has ${version}: make them equal`);
+}
 
 if (publish && !notesPath) fail('pass --notes <file> with the release notes (or --no-publish)');
 if (notesPath && !existsSync(notesPath)) fail(`notes file not found: ${notesPath}`);
@@ -74,8 +85,20 @@ if (!flag('--skip-build')) {
 if (!existsSync(installer)) fail(`installer not found: ${installer}`);
 if (!existsSync(`${installer}.sig`)) fail(`updater signature not found: ${installer}.sig (build with the key)`);
 
+// vcruntime140.dll is not a part of Windows: a program that needs it does not start on a clean PC.
+for (const exe of ['reopen-service.exe', 'reopen-desktop.exe']) {
+  const path = join(root, 'target/release', exe);
+  if (existsSync(path) && /vcruntime\d+\.dll/i.test(readFileSync(path, 'latin1'))) {
+    fail(`${exe} needs the Visual C++ runtime: link it statically (see crates/reopen-service/build.rs)`);
+  }
+}
+
 // ------------------------------------------------------------------ latest.json
 const signature = readFileSync(`${installer}.sig`, 'utf8').trim();
+// Installed apps refuse an update whose signature does not name the version (requireSignedVersion).
+if (!Buffer.from(signature, 'base64').toString('utf8').includes(`version:${version}`)) {
+  fail(`the signature is not for version ${version}: build again, or sign with --app-version ${version}`);
+}
 const sha256 = createHash('sha256').update(readFileSync(installer)).digest('hex');
 const notes = notesPath ? readFileSync(notesPath, 'utf8').trim() : '';
 const latest = {
@@ -114,4 +137,17 @@ run('gh', [
   `"${installer}.sig"`,
   `"${latestPath}"`,
 ]);
-console.log(`\n✔ https://github.com/${REPO}/releases/tag/${tag}\n  Installed apps will offer the update within a day.`);
+
+// ------------------------------------------------------------------ verify what users will get
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const endpoint = `https://github.com/${REPO}/releases/latest/download/latest.json`;
+let seen;
+for (let attempt = 1; attempt <= 10 && !same(seen, latest); attempt += 1) {
+  if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 3000));
+  seen = await fetch(endpoint).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+}
+if (!same(seen, latest)) fail(`${endpoint} does not show ${version}: installed apps will not see the update`);
+const file = await fetch(latest.platforms['windows-x86_64'].url);
+const published = createHash('sha256').update(Buffer.from(await file.arrayBuffer())).digest('hex');
+if (!file.ok || published !== sha256) fail('the published installer is not the one that was signed');
+console.log(`\n✔ https://github.com/${REPO}/releases/tag/${tag}\n  latest.json and the installer are in place. Installed apps will offer the update within a day.`);
