@@ -40,7 +40,7 @@ Press one button: Reopen checks what doesn't work for you, finds the method that
 ## How to use
 
 1. **Download** `Reopen_x.x.x_x64-setup.exe` from the [releases page](https://github.com/prodbyEDDY/reopen/releases/latest) and run it.
-2. **Click "Scan network".** In 1–2 minutes Reopen tests popular services and finds a working method for each one.
+2. **Click "Scan network".** Reopen tests popular services (usually in less than a minute) and finds a working method for each one.
 3. **Done.** Bypass is on — just use your normal browser. Reopen stays quietly in the system tray and re-checks everything by itself if your provider changes something.
 
 <table>
@@ -59,13 +59,13 @@ Press one button: Reopen checks what doesn't work for you, finds the method that
 | | |
 |---|---|
 | ⚡ **One button** | On and off. No configs, no lists, no command line. |
-| 🔍 **Smart scan** | Detects your country and provider, tests services and picks a working method out of 45. |
+| 🔍 **Smart scan** | Detects your country and provider, tests services and picks a working method out of 45. Whatever already opens keeps working during a scan. |
 | 🌍 **Ready-made service lists** | Russia — 100 verified services, Vietnam — 54. The country is detected automatically. |
 | 🛡️ **Safe DNS** | Protects website addresses from being spoofed by your provider (IPv4 and IPv6) — only for selected services. |
 | 🌐 **Optional VPN of your own** | For sites that block by IP or by country, add your own link or subscription (vless, vmess, trojan, shadowsocks, hysteria2, tuic, wireguard). Only those sites will go through it. |
 | 🎮 **Game mode** | Pauses automatically when a game with anti-cheat starts (Vanguard, FACEIT, EAC, BattlEye) and resumes afterwards. |
-| 🔄 **Auto-check** | If something stops working, quietly finds a new method in the background. |
-| ⬆️ **Updates** | Checks GitHub for a new version once a day and updates in one click. |
+| 🔄 **Auto-check** | Every 10 minutes sees whether services still open. If something stops working, quietly finds a new method in the background. |
+| ⬆️ **Updates** | Checks GitHub for a new version once a day and updates in one click. Settings and the methods found are kept. |
 | 🇬🇧 🇷🇺 **English and Russian** | Picked automatically, can be switched in Settings. |
 
 <div align="center">
@@ -129,7 +129,17 @@ No personal data. VPN links are stored only on your computer, encrypted with Win
 <details>
 <summary><b>How do I uninstall it?</b></summary>
 
-*Settings* → *Apps* → Reopen → *Uninstall*. Uninstalling restores your previous DNS settings, stops and removes the service, unloads the WinDivert driver (if nothing else uses it) and deletes the `%ProgramData%\Reopen` data folder.
+*Settings* → *Apps* → Reopen → *Uninstall*. Uninstalling restores your previous DNS settings, stops and removes the service and unloads the WinDivert driver (if nothing else uses it).
+
+Your settings, the methods found and your VPN links (encrypted) stay in `%ProgramData%\Reopen` for the next installation. To erase them too, tick *Delete the application data* in the uninstaller.
+</details>
+
+<details>
+<summary><b>How do I update?</b></summary>
+
+When a new version is out, an "Update X.Y.Z" button appears in the sidebar. Click it and answer *Yes* to Windows: Reopen updates and opens again. To check right away, go to *Settings* → *Updates*.
+
+Versions 0.1.0 and 0.1.1 cannot update themselves: download the new installer from the [releases page](https://github.com/prodbyEDDY/reopen/releases/latest) and install it over the old one, your settings are kept.
 </details>
 
 ## For developers
