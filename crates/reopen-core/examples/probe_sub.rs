@@ -39,5 +39,6 @@ async fn main() {
         }
     }
     let _ = child.kill();
+    let _ = child.wait();
     let _ = std::fs::remove_file(&path);
 }

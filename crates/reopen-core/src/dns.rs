@@ -16,13 +16,41 @@ pub enum DnsError {
     CommandFailed(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// DNS settings of one adapter as the user had them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdapterDnsBackup {
     pub name: String,
+    /// Interface GUID; empty in snapshots written before version 0.3.
+    #[serde(default)]
+    pub guid: String,
     pub ipv4_dhcp: bool,
     pub ipv4_servers: Vec<String>,
     pub ipv6_dhcp: bool,
     pub ipv6_servers: Vec<String>,
+}
+
+impl AdapterDnsBackup {
+    /// Servers to go back to; none = automatic.
+    pub fn servers(&self, ipv6: bool) -> &[String] {
+        let (dhcp, servers) = if ipv6 {
+            (self.ipv6_dhcp, &self.ipv6_servers)
+        } else {
+            (self.ipv4_dhcp, &self.ipv4_servers)
+        };
+        if dhcp {
+            &[]
+        } else {
+            servers
+        }
+    }
+
+    pub fn is_same_adapter(&self, name: &str, guid: &str) -> bool {
+        if self.guid.is_empty() || guid.is_empty() {
+            self.name == name
+        } else {
+            self.guid.eq_ignore_ascii_case(guid)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,19 +66,22 @@ pub struct SystemCommandSpec {
     pub args: Vec<String>,
 }
 
+impl SystemCommandSpec {
+    fn new(program: &str, args: &[&str]) -> Self {
+        Self {
+            program: program.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+        }
+    }
+}
+
 pub trait DnsCommandRunner {
     fn run(&self, cmd: &SystemCommandSpec) -> Result<String, DnsError>;
 }
 
 /// Atomically writes DNS snapshot to `%ProgramData%\Reopen\dns-snapshot.json` (Section 4).
 pub fn save_snapshot(path: &Path, snapshot: &DnsSnapshot) -> Result<(), DnsError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    let data = serde_json::to_vec_pretty(snapshot)?;
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path)?;
+    crate::files::write_atomic(path, &serde_json::to_vec_pretty(snapshot)?)?;
     Ok(())
 }
 
@@ -62,220 +93,104 @@ pub fn load_snapshot(path: &Path) -> Result<Option<DnsSnapshot>, DnsError> {
     Ok(Some(serde_json::from_slice(&data)?))
 }
 
-/// Generates exact IPv4 + IPv6 netsh commands (+ Windows 11 DoH templates when supported)
-/// to activate Safe DNS on all active adapters in the snapshot (Section 4).
-pub fn plan_apply_safe_dns(snapshot: &DnsSnapshot, enable_win11_doh: bool) -> Vec<SystemCommandSpec> {
-    let mut cmds = Vec::new();
-    for adapter in &snapshot.adapters {
-        // IPv4
-        cmds.push(SystemCommandSpec {
-            program: "netsh".into(),
-            args: vec![
-                "interface".into(), "ipv4".into(), "set".into(), "dnsservers".into(),
-                format!("name={}", adapter.name), "static".into(),
-                SAFE_DNS_IPV4[0].into(), "primary".into(), "validate=no".into(),
-            ],
-        });
-        cmds.push(SystemCommandSpec {
-            program: "netsh".into(),
-            args: vec![
-                "interface".into(), "ipv4".into(), "add".into(), "dnsservers".into(),
-                format!("name={}", adapter.name), SAFE_DNS_IPV4[1].into(),
-                "index=2".into(), "validate=no".into(),
-            ],
-        });
-        // IPv6 (critical on Windows — Section 0 lesson #2!)
-        cmds.push(SystemCommandSpec {
-            program: "netsh".into(),
-            args: vec![
-                "interface".into(), "ipv6".into(), "set".into(), "dnsservers".into(),
-                format!("name={}", adapter.name), "static".into(),
-                SAFE_DNS_IPV6[0].into(), "primary".into(), "validate=no".into(),
-            ],
-        });
-        cmds.push(SystemCommandSpec {
-            program: "netsh".into(),
-            args: vec![
-                "interface".into(), "ipv6".into(), "add".into(), "dnsservers".into(),
-                format!("name={}", adapter.name), SAFE_DNS_IPV6[1].into(),
-                "index=2".into(), "validate=no".into(),
-            ],
-        });
+/// `netsh` commands that set the DNS servers of one adapter; no servers = automatic.
+pub fn plan_set_dns(adapter: &str, ipv6: bool, servers: &[String]) -> Vec<SystemCommandSpec> {
+    let family = if ipv6 { "ipv6" } else { "ipv4" };
+    let name = format!("name={adapter}");
+    let Some((first, rest)) = servers.split_first() else {
+        return vec![SystemCommandSpec::new(
+            "netsh",
+            &["interface", family, "set", "dnsservers", &name, "source=dhcp"],
+        )];
+    };
+    let mut cmds = vec![SystemCommandSpec::new(
+        "netsh",
+        &["interface", family, "set", "dnsservers", &name, "static", first, "primary", "validate=no"],
+    )];
+    for (i, server) in rest.iter().enumerate() {
+        let index = format!("index={}", i + 2);
+        cmds.push(SystemCommandSpec::new(
+            "netsh",
+            &["interface", family, "add", "dnsservers", &name, server, &index, "validate=no"],
+        ));
     }
-
-    if enable_win11_doh {
-        for (ip, tmpl) in [
-            ("1.1.1.1", "https://cloudflare-dns.com/dns-query"),
-            ("8.8.8.8", "https://dns.google/dns-query"),
-            ("2606:4700:4700::1111", "https://cloudflare-dns.com/dns-query"),
-            ("2001:4860:4860::8888", "https://dns.google/dns-query"),
-        ] {
-            cmds.push(SystemCommandSpec {
-                program: "netsh".into(),
-                args: vec![
-                    "dns".into(), "add".into(), "encryption".into(),
-                    format!("server={ip}"), format!("dohtemplate={tmpl}"),
-                    "autoupgrade=yes".into(), "udpfallback=yes".into(),
-                ],
-            });
-        }
-    }
-
-    cmds.push(SystemCommandSpec {
-        program: "ipconfig".into(),
-        args: vec!["/flushdns".into()],
-    });
     cmds
 }
 
-/// Generates exact restoration commands to revert EVERY adapter back to its captured
-/// DHCP or static IPv4 & IPv6 DNS servers, followed by DNS cache flush.
-pub fn plan_restore_dns(snapshot: &DnsSnapshot) -> Vec<SystemCommandSpec> {
-    let mut cmds = Vec::new();
-    for adapter in &snapshot.adapters {
-        if adapter.ipv4_dhcp || adapter.ipv4_servers.is_empty() {
-            cmds.push(SystemCommandSpec {
-                program: "netsh".into(),
-                args: vec![
-                    "interface".into(), "ipv4".into(), "set".into(), "dnsservers".into(),
-                    format!("name={}", adapter.name), "source=dhcp".into(),
-                ],
-            });
-        } else {
-            cmds.push(SystemCommandSpec {
-                program: "netsh".into(),
-                args: vec![
-                    "interface".into(), "ipv4".into(), "set".into(), "dnsservers".into(),
-                    format!("name={}", adapter.name), "static".into(),
-                    adapter.ipv4_servers[0].clone(), "primary".into(), "validate=no".into(),
-                ],
-            });
-            for (i, srv) in adapter.ipv4_servers.iter().enumerate().skip(1) {
-                cmds.push(SystemCommandSpec {
-                    program: "netsh".into(),
-                    args: vec![
-                        "interface".into(), "ipv4".into(), "add".into(), "dnsservers".into(),
-                        format!("name={}", adapter.name), srv.clone(),
-                        format!("index={}", i + 1), "validate=no".into(),
-                    ],
-                });
-            }
-        }
-
-        if adapter.ipv6_dhcp || adapter.ipv6_servers.is_empty() {
-            cmds.push(SystemCommandSpec {
-                program: "netsh".into(),
-                args: vec![
-                    "interface".into(), "ipv6".into(), "set".into(), "dnsservers".into(),
-                    format!("name={}", adapter.name), "source=dhcp".into(),
-                ],
-            });
-        } else {
-            cmds.push(SystemCommandSpec {
-                program: "netsh".into(),
-                args: vec![
-                    "interface".into(), "ipv6".into(), "set".into(), "dnsservers".into(),
-                    format!("name={}", adapter.name), "static".into(),
-                    adapter.ipv6_servers[0].clone(), "primary".into(), "validate=no".into(),
-                ],
-            });
-            for (i, srv) in adapter.ipv6_servers.iter().enumerate().skip(1) {
-                cmds.push(SystemCommandSpec {
-                    program: "netsh".into(),
-                    args: vec![
-                        "interface".into(), "ipv6".into(), "add".into(), "dnsservers".into(),
-                        format!("name={}", adapter.name), srv.clone(),
-                        format!("index={}", i + 1), "validate=no".into(),
-                    ],
-                });
-            }
-        }
-    }
-
-    cmds.push(SystemCommandSpec {
-        program: "ipconfig".into(),
-        args: vec!["/flushdns".into()],
-    });
-    cmds
+/// Tells Windows 11 to talk to the Safe DNS servers over HTTPS. Windows 10 has no such command.
+pub fn plan_doh_templates() -> Vec<SystemCommandSpec> {
+    [
+        (SAFE_DNS_IPV4[0], "https://cloudflare-dns.com/dns-query"),
+        (SAFE_DNS_IPV4[1], "https://dns.google/dns-query"),
+        (SAFE_DNS_IPV6[0], "https://cloudflare-dns.com/dns-query"),
+        (SAFE_DNS_IPV6[1], "https://dns.google/dns-query"),
+    ]
+    .iter()
+    .map(|(ip, template)| {
+        let server = format!("server={ip}");
+        let template = format!("dohtemplate={template}");
+        SystemCommandSpec::new(
+            "netsh",
+            &["dns", "add", "encryption", &server, &template, "autoupgrade=yes", "udpfallback=yes"],
+        )
+    })
+    .collect()
 }
 
-/// Restores stale DNS snapshot if `ReopenService` crashed previously while Safe DNS was active.
-pub fn recover_stale_dns_if_needed<R: DnsCommandRunner>(
-    snapshot_path: &Path,
-    runner: &R,
-) -> Result<bool, DnsError> {
-    if let Some(snap) = load_snapshot(snapshot_path)? {
-        if snap.applied_safe_dns {
-            for cmd in plan_restore_dns(&snap) {
-                runner.run(&cmd)?;
-            }
-            let _ = std::fs::remove_file(snapshot_path);
-            return Ok(true);
-        }
-    }
-    Ok(false)
+pub fn flush_dns_cache() -> SystemCommandSpec {
+    SystemCommandSpec::new("ipconfig", &["/flushdns"])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
-    struct MockRunner {
-        ran: Mutex<Vec<SystemCommandSpec>>,
-    }
-
-    impl DnsCommandRunner for MockRunner {
-        fn run(&self, cmd: &SystemCommandSpec) -> Result<String, DnsError> {
-            self.ran.lock().unwrap().push(cmd.clone());
-            Ok(String::new())
-        }
+    fn text(cmds: &[SystemCommandSpec]) -> Vec<String> {
+        cmds.iter().map(|c| format!("{} {}", c.program, c.args.join(" "))).collect()
     }
 
     #[test]
-    fn apply_sets_both_ipv4_and_ipv6_plus_doh_and_flushes() {
-        let snap = DnsSnapshot {
-            captured_at: Utc::now(),
-            applied_safe_dns: false,
-            adapters: vec![AdapterDnsBackup {
-                name: "Wi-Fi".into(),
-                ipv4_dhcp: true,
-                ipv4_servers: vec![],
-                ipv6_dhcp: true,
-                ipv6_servers: vec![],
-            }],
-        };
-        let cmds = plan_apply_safe_dns(&snap, true);
-        assert!(cmds.iter().any(|c| c.args.contains(&"ipv4".to_string()) && c.args.contains(&"1.1.1.1".to_string())));
-        assert!(cmds.iter().any(|c| c.args.contains(&"ipv6".to_string()) && c.args.contains(&"2606:4700:4700::1111".to_string())));
-        assert!(cmds.iter().any(|c| c.args.contains(&"encryption".to_string())));
-        assert_eq!(cmds.last().unwrap().program, "ipconfig");
+    fn sets_static_and_automatic_servers_for_both_families() {
+        let servers = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            text(&plan_set_dns("Wi-Fi 2", false, &servers(&SAFE_DNS_IPV4))),
+            [
+                "netsh interface ipv4 set dnsservers name=Wi-Fi 2 static 1.1.1.1 primary validate=no",
+                "netsh interface ipv4 add dnsservers name=Wi-Fi 2 8.8.8.8 index=2 validate=no",
+            ]
+        );
+        assert_eq!(
+            text(&plan_set_dns("Wi-Fi", true, &servers(&SAFE_DNS_IPV6[..1]))),
+            ["netsh interface ipv6 set dnsservers name=Wi-Fi static 2606:4700:4700::1111 primary validate=no"]
+        );
+        assert_eq!(
+            text(&plan_set_dns("Wi-Fi", true, &[])),
+            ["netsh interface ipv6 set dnsservers name=Wi-Fi source=dhcp"]
+        );
+        assert_eq!(plan_doh_templates().len(), 4);
     }
 
     #[test]
-    fn crash_recovery_restores_static_and_dhcp_snapshot_and_cleans_file() {
+    fn snapshots_of_older_versions_are_understood() {
+        let old = r#"{"captured_at":"2026-01-01T00:00:00Z","applied_safe_dns":true,"adapters":[
+            {"name":"Wi-Fi","ipv4_dhcp":false,"ipv4_servers":["192.0.2.1","192.0.2.2"],"ipv6_dhcp":true,"ipv6_servers":[]}]}"#;
         let dir = std::env::temp_dir().join(format!("reopen-dns-test-{}", std::process::id()));
-        let snap_path = dir.join("dns-snapshot.json");
-        let snap = DnsSnapshot {
-            captured_at: Utc::now(),
-            applied_safe_dns: true,
-            adapters: vec![AdapterDnsBackup {
-                name: "Wi-Fi".into(),
-                ipv4_dhcp: false,
-                ipv4_servers: vec!["192.168.1.1".into(), "192.168.1.2".into()],
-                ipv6_dhcp: true,
-                ipv6_servers: vec![],
-            }],
-        };
-        save_snapshot(&snap_path, &snap).unwrap();
+        let path = dir.join("dns-snapshot.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, old).unwrap();
+        let mut snap = load_snapshot(&path).unwrap().unwrap();
+        let a = &snap.adapters[0];
+        assert_eq!(a.servers(false), ["192.0.2.1", "192.0.2.2"]);
+        assert!(a.servers(true).is_empty());
+        assert!(a.is_same_adapter("Wi-Fi", "{X}") && !a.is_same_adapter("Ethernet", "{X}"));
 
-        let runner = MockRunner { ran: Mutex::new(Vec::new()) };
-        let recovered = recover_stale_dns_if_needed(&snap_path, &runner).unwrap();
-        assert!(recovered);
-        assert!(!snap_path.exists());
-        let ran = runner.ran.lock().unwrap();
-        assert!(ran.iter().any(|c| c.args.contains(&"192.168.1.1".to_string())));
-        assert!(ran.iter().any(|c| c.args.contains(&"ipv6".to_string()) && c.args.contains(&"source=dhcp".to_string())));
+        // With a GUID the adapter is recognised after it was renamed.
+        snap.adapters[0].guid = "{ABC}".into();
+        save_snapshot(&path, &snap).unwrap();
+        let back = load_snapshot(&path).unwrap().unwrap();
+        assert_eq!(back, snap);
+        assert!(back.adapters[0].is_same_adapter("Home Wi-Fi", "{abc}"));
+        assert!(!back.adapters[0].is_same_adapter("Wi-Fi", "{other}"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -59,8 +59,8 @@ impl ManagedProcess {
         let pid = child.id().unwrap_or(0);
 
         #[cfg(windows)]
-        if let (Some(job), Some(handle)) = (job, child.raw_handle()) {
-            let _ = job.assign_process_raw(handle as _);
+        if job.is_some_and(|job| !job.assign(&child)) {
+            tracing::warn!("process {pid} is not tied to the service and may outlive it");
         }
 
         let tail = Arc::new(Mutex::new(VecDeque::new()));

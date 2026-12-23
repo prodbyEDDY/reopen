@@ -72,7 +72,7 @@ describe('status helpers', () => {
     ]) {
       expect(getBypassErrorInfo(code).textKey).toBe(`bypassErrors.${code}`);
     }
-    for (const code of ['binary_missing', 'integrity_failed', 'no_servers', 'config_failed', 'vpn_start_failed', 'vpn_crashed', 'spawn_failed']) {
+    for (const code of ['binary_missing', 'integrity_failed', 'no_servers', 'config_failed', 'vpn_start_failed', 'vpn_crashed', 'spawn_failed', 'clock_wrong']) {
       expect(getVpnErrorInfo(code).textKey).toBe(`vpnErrors.${code}`);
     }
     expect(getBypassErrorInfo('toString').textKey).toBe('bypassErrors.unknown');

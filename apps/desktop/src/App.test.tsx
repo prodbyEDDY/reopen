@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
 import i18n from './i18n';
 import { App } from './App';
-import { useAppStore, resetAppStore, EMPTY_STATUS, CatalogService } from './store/useAppStore';
+import { useAppStore, resetAppStore, EMPTY_STATUS, CatalogService, type UpdateStatus } from './store/useAppStore';
 import type { ServiceEventPayload, ServiceRuntimeStatus, ServiceState, SystemStatus } from './types';
 import realCatalog from '@catalogs/services.json';
 
@@ -291,7 +291,7 @@ describe('Reopen UI — shows only the service state', () => {
   it('bypass_error is shown as a plain sentence with an action', async () => {
     await renderApp(makeStatus({ bypass_on: true, bypass_error: 'winws2_crashed' }));
     expect(screen.getByRole('heading', { name: 'Обход не работает' })).toBeTruthy();
-    expect(screen.getByText('Обход несколько раз падал и остановлен. Сохраните диагностику — по ней видно, что случилось.')).toBeTruthy();
+    expect(screen.getByText('Обход несколько раз падал. Пробуем запустить его снова. Если не помогает, сохраните диагностику.')).toBeTruthy();
     fireEvent.click(screen.getByText('Экспорт диагностики'));
     expect(useAppStore.getState().activeTab).toBe('settings');
   });
@@ -339,6 +339,27 @@ describe('Reopen UI — shows only the service state', () => {
     });
     expect(invokeMock).toHaveBeenCalledWith('ipc_import_vpn', { linkOrUrl: 'https://sub.example.com/s/abc' });
     expect(useAppStore.getState().deepLinkImport).toBeNull();
+  });
+
+  it('a copied VPN link is offered on the VPN screen, each link once', async () => {
+    const link = 'vless://00000000-0000-0000-0000-000000000000@192.0.2.10:443#Test';
+    let copied: string | null = link;
+    handlers.set('clipboard_vpn_link', () => copied);
+    await renderApp();
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(invokeMock).not.toHaveBeenCalledWith('clipboard_vpn_link', undefined);
+
+    await act(async () => useAppStore.getState().setActiveTab('vpn'));
+    const banner = 'Найдена VPN-ссылка в буфере обмена. Добавить?';
+    expect(await screen.findByText(banner)).toBeTruthy();
+    fireEvent.click(screen.getByText('Скрыть'));
+    expect(screen.queryByText(banner)).toBeNull();
+
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(screen.queryByText(banner)).toBeNull();
+    copied = link.replace('192.0.2.10', '192.0.2.11');
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(await screen.findByText(banner)).toBeTruthy();
   });
 
   it('service notifications become toasts and a quiet Windows notification', async () => {
@@ -406,35 +427,113 @@ describe('Reopen UI — shows only the service state', () => {
     expect(useAppStore.getState().repairError).toBeNull();
   });
 
-  it('automatic updates: a found release is downloaded ahead and installed only on click', async () => {
-    handlers.set('update_status', () => ({ version: '0.3.0', ready: false }));
-    handlers.set('update_download', () => ({ version: '0.3.0', ready: true }));
-    handlers.set('update_install', () => null);
-    await renderApp(makeStatus({ settings: { ...makeStatus().settings, update_mode: 'auto' } }));
+  const upToDate: UpdateStatus = {
+    current: '0.3.0',
+    version: null,
+    ready: false,
+    checking: false,
+    percent: null,
+    installing: false,
+    last_check: Math.floor(Date.now() / 1000) - 7200,
+    error: null,
+  };
 
-    const button = await screen.findByRole('button', { name: /Доступно 0\.3\.0/ });
-    await waitFor(() => expect(within(button).getByText('Скачано, нажмите для установки')).toBeTruthy());
-    expect(invokeMock).toHaveBeenCalledWith('update_download', undefined);
+  it('a found update shows its progress and is installed only on click', async () => {
+    handlers.set('update_status', () => upToDate);
+    handlers.set('update_install', () => null);
+    await renderApp(makeStatus({ app_version: '0.3.0' }));
+    expect(screen.queryByRole('button', { name: /Доступно/ })).toBeNull();
+
+    await emit('reopen:update-state', { ...upToDate, version: '0.4.0' });
+    const button = await screen.findByRole('button', { name: /Доступно 0\.4\.0/ });
+    expect(within(button).getByText('Нажмите для установки')).toBeTruthy();
+    await emit('reopen:update-state', { ...upToDate, version: '0.4.0', percent: 45 });
+    expect(within(button).getByText('Скачиваем… 45%')).toBeTruthy();
+    await emit('reopen:update-state', { ...upToDate, version: '0.4.0', error: 'download_failed' });
+    expect(within(button).getByText('Не скачалось. Нажмите, чтобы повторить')).toBeTruthy();
+    await emit('reopen:update-state', { ...upToDate, version: '0.4.0', ready: true });
+    expect(within(button).getByText('Скачано, нажмите для установки')).toBeTruthy();
     expect(invokeMock).not.toHaveBeenCalledWith('update_install', undefined);
 
     fireEvent.click(button);
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('update_install', undefined));
   });
 
-  it('notify-only updates: the daily check event shows the button without downloading', async () => {
-    handlers.set('update_install', () => {
-      throw 'download failed';
-    });
-    await renderApp(makeStatus({ settings: { ...makeStatus().settings, update_mode: 'notify' } }));
-    expect(screen.queryByRole('button', { name: /Доступно/ })).toBeNull();
-
-    await emit('reopen:update-available', { version: '0.4.0', ready: false });
+  it('a declined or failed installation is explained and the app goes on', async () => {
+    handlers.set('update_status', () => ({ ...upToDate, version: '0.4.0', ready: true }));
+    await renderApp(makeStatus({ app_version: '0.3.0' }));
     const button = await screen.findByRole('button', { name: /Доступно 0\.4\.0/ });
-    expect(within(button).getByText('Нажмите для установки')).toBeTruthy();
-    expect(invokeMock).not.toHaveBeenCalledWith('update_download', undefined);
 
+    handlers.set('update_install', reject('install_cancelled'));
     fireEvent.click(button);
-    expect(await screen.findByText('Не удалось обновить. Скачайте новую версию на GitHub')).toBeTruthy();
+    expect(await screen.findByText('Обновление отложено: Windows не получила разрешение')).toBeTruthy();
+    handlers.set('update_install', reject('install_failed'));
+    await waitFor(() => expect(useAppStore.getState().busy.updateInstall).toBeUndefined());
+    fireEvent.click(button);
+    expect(await screen.findByText('Установщик не запустился. Скачайте новую версию на GitHub.')).toBeTruthy();
+  });
+
+  it('tells after the restart how the update ended', async () => {
+    handlers.set('update_status', () => ({ ...upToDate, current: '0.4.0' }));
+    handlers.set('update_take_result', () => ({ version: '0.4.0', ok: true }));
+    await renderApp(makeStatus({ app_version: '0.4.0' }));
+    expect(await screen.findByText('Reopen обновлён до версии 0.4.0')).toBeTruthy();
+  });
+
+  it('an update that did not install can be started again', async () => {
+    handlers.set('update_status', () => ({ ...upToDate, version: '0.4.0', ready: true }));
+    handlers.set('update_take_result', () => ({ version: '0.4.0', ok: false }));
+    handlers.set('update_install', () => null);
+    await renderApp(makeStatus({ app_version: '0.3.0' }));
+    expect(await screen.findByText('Версия 0.4.0 не установилась, работает прежняя')).toBeTruthy();
+    fireEvent.click(screen.getByText('Ещё раз'));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('update_install', undefined));
+  });
+
+  it('Settings check for updates on demand and say what came out', async () => {
+    handlers.set('update_status', () => upToDate);
+    await renderApp(makeStatus({ app_version: '0.3.0' }));
+    act(() => useAppStore.getState().setActiveTab('settings'));
+    expect(await screen.findByText(/У вас последняя версия\. Проверено 2 ч/)).toBeTruthy();
+
+    handlers.set('update_check', reject('check_failed'));
+    fireEvent.click(screen.getByText('Проверить обновления'));
+    await emit('reopen:update-state', { ...upToDate, error: 'check_failed' });
+    expect(await screen.findByText(/GitHub не ответил/)).toBeTruthy();
+
+    handlers.set('update_check', () => ({ ...upToDate, version: '0.4.0' }));
+    await waitFor(() => expect(useAppStore.getState().busy.updateCheck).toBeUndefined());
+    fireEvent.click(screen.getByText('Проверить обновления'));
+    expect(await screen.findByText('Вышла версия 0.4.0')).toBeTruthy();
+    expect(screen.getByText('Обновить')).toBeTruthy();
+  });
+
+  it('offers to repair a service that stayed behind the app', async () => {
+    handlers.set('update_status', () => ({ ...upToDate, current: '0.4.0' }));
+    handlers.set('repair_service_elevated', () => {
+      handlers.set('ipc_get_status', () => makeStatus({ app_version: '0.4.0' }));
+      return null;
+    });
+    await renderApp(makeStatus({ app_version: '0.3.0' }));
+    expect(await screen.findByText(/у неё версия 0\.3\.0, у приложения 0\.4\.0/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Починить'));
+    await waitFor(() => expect(useAppStore.getState().status.app_version).toBe('0.4.0'));
+  });
+
+  it('a service that a background check works on says so, and bypass counts as running', async () => {
+    const services = servicesFor('VN', { steam: 'scanning', roblox: 'ok' });
+    await renderApp(makeStatus({ bypass_on: true, scanning: true, services }));
+    expect(screen.getAllByLabelText(i18n.t('badges.scanning')).length).toBeGreaterThan(0);
+    expect(screen.getByText('Идёт проверка. Обход в это время продолжает работать')).toBeTruthy();
+  });
+
+  it('a scan refused because of a running game is explained', async () => {
+    await renderApp(makeStatus({ bypass_on: true, game_pause_active: 'Vanguard' }));
+    handlers.set('ipc_start_scan', reject('{"code":"game_paused"}'));
+    await act(async () => {
+      await useAppStore.getState().startScan('fast', 'fast');
+    });
+    expect(await screen.findByText('Запущена игра с античитом. Закройте её и проверьте снова.')).toBeTruthy();
   });
 
   it('sends the overall state to the tray icon only once it is known', async () => {

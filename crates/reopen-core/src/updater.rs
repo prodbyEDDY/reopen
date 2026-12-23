@@ -7,8 +7,8 @@ use thiserror::Error;
 /// Integrity is enforced exclusively via embedded Ed25519 signature — mirrors are untrusted.
 pub const DEFAULT_CATALOG_MIRRORS: &[&str] = &[
     "https://getreopen.com/catalogs",
-    "https://github.com/getreopen/reopen/releases/latest/download",
-    "https://raw.githubusercontent.com/getreopen/reopen/main/catalogs",
+    "https://github.com/prodbyEDDY/reopen/releases/latest/download",
+    "https://raw.githubusercontent.com/prodbyEDDY/reopen/main/catalogs",
 ];
 
 #[derive(Debug, Error)]

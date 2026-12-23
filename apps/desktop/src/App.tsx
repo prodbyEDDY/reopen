@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { Sidebar, NavTab } from '@/components/Sidebar';
@@ -12,12 +12,10 @@ import { VpnScreen } from '@/screens/VpnScreen';
 import { SettingsScreen } from '@/screens/SettingsScreen';
 import { HelpScreen } from '@/screens/HelpScreen';
 import { TrayWindow } from '@/screens/TrayWindow';
-import { useAppStore, type UpdateInfo } from '@/store/useAppStore';
+import { useAppStore, type UpdateStatus } from '@/store/useAppStore';
 import type { ServiceEventPayload } from '@/types';
 import { ipc, ipcListen } from '@/ipc';
 import { getOverallStatus, getServiceName, isVpnBinaryMissing } from '@/lib/status';
-
-const VPN_CLIPBOARD_RE = /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|happ):\/\//i;
 
 function isTrayWindow(): boolean {
   return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('window') === 'tray';
@@ -34,6 +32,14 @@ function notifyOs(evt: ServiceEventPayload): void {
   void ipc('show_os_notification', { title: i18n.t('notify.title'), body }).catch(() => undefined);
 }
 
+/** Once per release, and only while the window is closed: the button in it says the same. */
+function notifyUpdateFound(version: string): void {
+  void ipc('show_os_notification', {
+    title: i18n.t('notify.title'),
+    body: i18n.t('update.osFound', { version }),
+  }).catch(() => undefined);
+}
+
 export const App: React.FC = () => {
   const { t } = useTranslation();
   const activeTab = useAppStore((s) => s.activeTab);
@@ -41,11 +47,8 @@ export const App: React.FC = () => {
   const hydrated = useAppStore((s) => s.hydrated);
   const status = useAppStore((s) => s.status);
   const scanActive = useAppStore((s) => s.scan.active);
-  const updateAvailable = useAppStore((s) => s.updateAvailable);
-  const updateReady = useAppStore((s) => s.updateReady);
-  const updateInstalling = useAppStore((s) => s.updateInstalling);
+  const update = useAppStore((s) => s.update);
   const installUpdate = useAppStore((s) => s.installUpdate);
-  const updateMode = useAppStore((s) => s.status.settings.update_mode);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const toggleBypass = useAppStore((s) => s.toggleBypass);
 
@@ -56,11 +59,25 @@ export const App: React.FC = () => {
     void useAppStore.getState().hydrateFromService();
   }, []);
 
-  // "Automatic" updates: download a found release ahead of time (only once settings are real).
+  // The app and its service are installed together. Different versions mean that the installer
+  // could not replace the service (or it was not restarted): repairing puts that right.
+  const appVersion = update?.current;
+  const serviceVersion = serviceConnected ? status.app_version : '';
   useEffect(() => {
-    if (isTrayMode || !hydrated || updateMode !== 'auto' || !updateAvailable || updateReady) return;
-    void useAppStore.getState().prefetchUpdate();
-  }, [isTrayMode, hydrated, updateMode, updateAvailable, updateReady]);
+    if (isTrayMode || !appVersion || !serviceVersion) return;
+    const textKey = 'update.serviceOutdated';
+    if (appVersion === serviceVersion) {
+      useAppStore.setState((s) => ({ toasts: s.toasts.filter((toast) => toast.textKey !== textKey) }));
+      return;
+    }
+    useAppStore.getState().pushToast({
+      tone: 'warn',
+      textKey,
+      params: { app: appVersion, service: serviceVersion },
+      sticky: true,
+      action: { labelKey: 'states.repairButton', run: { kind: 'repair' } },
+    });
+  }, [isTrayMode, appVersion, serviceVersion]);
 
   // Events bridged from ReopenService's named pipe by src-tauri (zero UI polling).
   useEffect(() => {
@@ -92,11 +109,10 @@ export const App: React.FC = () => {
       };
       void takeDeepLink();
       void add('reopen:deep-link', () => void takeDeepLink());
-      // Newer release from the daily check in src-tauri (also asked once on load).
-      void ipc<UpdateInfo | null>('update_status')
-        .then((info) => store().setUpdate(info))
-        .catch(() => undefined);
-      void add<UpdateInfo>('reopen:update-available', (info) => store().setUpdate(info));
+      // src-tauri checks for updates by itself and reports every change.
+      void store().loadUpdate();
+      void add<UpdateStatus>('reopen:update-state', (state) => store().setUpdate(state));
+      void add<string>('reopen:update-found', notifyUpdateFound);
       void add<NavTab>('reopen:navigate', (tab) => store().setActiveTab(tab));
       void add('reopen:tray-toggle-bypass', () => {
         const st = store().status;
@@ -165,22 +181,20 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isTrayMode, activeTab, ready, status.bypass_on, status.game_pause_active, setActiveTab, toggleBypass]);
 
-  // Auto-detect VPN URI in clipboard on window focus (Section 7.2)
+  // A VPN link that was just copied is offered on the VPN screen, each link once (Section 7.2).
+  const offeredLink = useRef<string | null>(null);
   useEffect(() => {
-    if (isTrayMode) return;
-    const onFocus = async () => {
-      try {
-        const text = await navigator.clipboard?.readText?.();
-        if (text && VPN_CLIPBOARD_RE.test(text.trim())) {
-          useAppStore.getState().setClipboardSuggestion(text.trim());
-        }
-      } catch {
-        // Clipboard permission denied or unavailable — silently ignore
-      }
+    if (isTrayMode || activeTab !== 'vpn') return;
+    const look = async () => {
+      const link = await ipc<string | null>('clipboard_vpn_link').catch(() => null);
+      if (!link || link === offeredLink.current) return;
+      offeredLink.current = link;
+      useAppStore.getState().setClipboardSuggestion(link);
     };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [isTrayMode]);
+    void look();
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [isTrayMode, activeTab]);
 
   if (isTrayMode) {
     return (
@@ -232,9 +246,7 @@ export const App: React.FC = () => {
         statusVariant={overall.variant}
         statusLabel={t(overall.labelKey)}
         statusIcon={overall.icon}
-        updateVersion={updateAvailable}
-        updateReady={updateReady}
-        updateInstalling={updateInstalling}
+        update={update}
         onInstallUpdate={() => void installUpdate()}
       />
       <main

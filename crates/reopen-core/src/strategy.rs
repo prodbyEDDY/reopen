@@ -1,13 +1,18 @@
 use crate::domain::validate_custom_domain;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use thiserror::Error;
 
 pub const EMBEDDED_STRATEGIES_JSON: &str = include_str!("../../../catalogs/strategies.json");
+
+/// Local TCP ports from which our own checks connect. The running bypass leaves them alone, so a
+/// check sees the network as it is while the bypass keeps working for everything else.
+/// Windows hands out ports for other programs from 49152 up.
+pub const PROBE_PORTS: PortRange = PortRange { first: 40_000, last: 43_999 };
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum StrategyError {
@@ -19,8 +24,30 @@ pub enum StrategyError {
     AllowlistRejected { arg: String, reason: String },
     #[error("path `{path}` escapes allowed directory")]
     PathEscape { path: String },
-    #[error("invalid IP address in filter: {0}")]
-    InvalidIp(String),
+    #[error("strategy {0} is not for TCP connections")]
+    NotForTcp(String),
+}
+
+/// Inclusive range of local TCP ports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortRange {
+    pub first: u16,
+    pub last: u16,
+}
+
+impl PortRange {
+    /// WinDivert expression for packets of connections made from these ports, both directions.
+    fn inside(&self) -> String {
+        let side = |field: &str| format!("({field} >= {} and {field} <= {})", self.first, self.last);
+        format!("{} or {}", side("tcp.SrcPort"), side("tcp.DstPort"))
+    }
+
+    /// Everything else. WinDivert has no "not" for a whole expression, and a comparison with a
+    /// TCP port is never true for a UDP packet, so UDP is named separately.
+    fn outside(&self) -> String {
+        let side = |field: &str| format!("({field} < {} or {field} > {})", self.first, self.last);
+        format!("udp or ({} and {})", side("tcp.SrcPort"), side("tcp.DstPort"))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,7 +103,66 @@ pub fn load_embedded_strategies() -> Result<StrategyCatalog, StrategyError> {
         .map_err(|e| StrategyError::CatalogParse(e.to_string()))
 }
 
+/// One service (or custom domain) that goes through the bypass.
+#[derive(Debug, Clone)]
+pub struct BypassEntry {
+    pub strategy_id: String,
+    /// Domains with a weight: how sure we are that this strategy is the right one for them.
+    pub domains: Vec<(String, u32)>,
+}
+
+fn parents(domain: &str) -> impl Iterator<Item = &str> {
+    domain.match_indices('.').map(move |(i, _)| &domain[i + 1..])
+}
+
+/// Splits domains into engine profiles as (strategy, domains), in the order the engine must try
+/// them. The engine takes the first profile whose list has the host or one of its parents, so
+/// every domain goes to exactly one strategy (services share CDNs), and a subdomain comes before
+/// its parent when they need different strategies.
+pub fn plan_profiles(entries: &[BypassEntry]) -> Vec<(String, Vec<String>)> {
+    let mut best: BTreeMap<String, (u32, &str)> = BTreeMap::new();
+    for e in entries {
+        for (domain, weight) in &e.domains {
+            let domain = domain.trim().to_ascii_lowercase();
+            if domain.is_empty() {
+                continue;
+            }
+            match best.get(&domain) {
+                Some((w, _)) if *w >= *weight => {}
+                _ => {
+                    best.insert(domain, (*weight, &e.strategy_id));
+                }
+            }
+        }
+    }
+    // Level = how many times the strategy changes on the way up to the topmost listed parent.
+    fn level<'a>(
+        domain: &'a str,
+        best: &'a BTreeMap<String, (u32, &str)>,
+        known: &mut HashMap<&'a str, u32>,
+    ) -> u32 {
+        if let Some(l) = known.get(domain) {
+            return *l;
+        }
+        let own = best.get(domain).map(|b| b.1);
+        let l = parents(domain)
+            .find(|p| best.contains_key(*p))
+            .map(|p| level(p, best, known) + u32::from(best.get(p).map(|b| b.1) != own))
+            .unwrap_or(0);
+        known.insert(domain, l);
+        l
+    }
+    let mut known = HashMap::new();
+    let mut profiles: BTreeMap<(std::cmp::Reverse<u32>, &str), Vec<String>> = BTreeMap::new();
+    for (domain, (_, strategy)) in &best {
+        let l = level(domain, &best, &mut known);
+        profiles.entry((std::cmp::Reverse(l), *strategy)).or_default().push(domain.clone());
+    }
+    profiles.into_iter().map(|((_, s), d)| (s.to_string(), d)).collect()
+}
+
 /// Writes a validated hostlist file (one punycode/ASCII domain per line, LF endings).
+/// The file is left alone when nothing changed: the engine re-reads lists by their time stamp.
 pub fn write_hostlist_file(path: &Path, domains: &[String]) -> Result<usize, std::io::Error> {
     let mut clean = BTreeSet::new();
     for d in domains {
@@ -89,6 +175,9 @@ pub fn write_hostlist_file(path: &Path, domains: &[String]) -> Result<usize, std
     }
     let tmp = path.with_extension("txt.tmp");
     let content = clean.iter().cloned().collect::<Vec<_>>().join("\n") + "\n";
+    if std::fs::read(path).map(|old| old == content.as_bytes()).unwrap_or(false) {
+        return Ok(clean.len());
+    }
     std::fs::write(&tmp, content.as_bytes())?;
     std::fs::rename(&tmp, path)?;
     Ok(clean.len())
@@ -107,18 +196,23 @@ fn format_desync_action(act: &DesyncAction) -> String {
     s
 }
 
-fn build_ip_exclusion_filter(wintun_ifidx: Option<u32>, excluded_vpn_ips: &[IpAddr]) -> Option<String> {
-    let mut clauses = Vec::new();
-    if let Some(idx) = wintun_ifidx {
-        clauses.push(format!("ifIdx != {idx}"));
-    }
-    // VPN server IPs are NOT added here (each costs ~50 chars and big subscriptions would
-    // exceed the filter limit); profiles exclude them with `--ipset-exclude-ip` instead.
-    let _ = excluded_vpn_ips;
-    if clauses.is_empty() {
-        None
-    } else {
-        Some(clauses.join(" and "))
+/// What the running bypass must leave alone.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CaptureLimits {
+    /// Interface of our own VPN tunnel.
+    pub tun_ifidx: Option<u32>,
+    /// Local ports of our own checks.
+    pub probe_ports: Option<PortRange>,
+}
+
+impl CaptureLimits {
+    /// VPN server addresses are not part of the filter (a big subscription would exceed the
+    /// limit of WinDivert); the profiles skip them with `--ipset-exclude-ip`.
+    fn as_filter(&self) -> Option<String> {
+        let tun = self.tun_ifidx.map(|idx| format!("ifIdx != {idx}"));
+        let probes = self.probe_ports.map(|p| format!("({})", p.outside()));
+        let clauses: Vec<String> = tun.into_iter().chain(probes).collect();
+        (!clauses.is_empty()).then(|| clauses.join(" and "))
     }
 }
 
@@ -129,7 +223,7 @@ pub fn compile_production_args(
     hostlists_dir: &Path,
     profiles: &[ServiceProfileInput],
     excluded_vpn_ips: &[IpAddr],
-    wintun_ifidx: Option<u32>,
+    limits: CaptureLimits,
 ) -> Result<Vec<String>, StrategyError> {
     let winws2_dir = install_dir.join("winws2");
     let mut tcp_ports = BTreeSet::new();
@@ -167,11 +261,12 @@ pub fn compile_production_args(
         }
     }
 
-    let mut args = Vec::new();
-    args.push("--wf-l3=ipv4,ipv6".to_string());
-    args.push("--wf-filter-lan=1".to_string());
-    args.push("--wf-filter-loopback=1".to_string());
-    args.push("--wf-dup-check=1".to_string());
+    let mut args = vec![
+        "--wf-l3=ipv4,ipv6".to_string(),
+        "--wf-filter-lan=1".to_string(),
+        "--wf-filter-loopback=1".to_string(),
+        "--wf-dup-check=1".to_string(),
+    ];
 
     if !tcp_ports.is_empty() {
         let joined = tcp_ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
@@ -203,8 +298,8 @@ pub fn compile_production_args(
         args.push(format!("--wf-raw-part=@{}", path.display()));
     }
 
-    if let Some(excl) = build_ip_exclusion_filter(wintun_ifidx, excluded_vpn_ips) {
-        args.push(format!("--wf-raw-filter={excl}"));
+    if let Some(filter) = limits.as_filter() {
+        args.push(format!("--wf-raw-filter={filter}"));
     }
 
     // Mandatory Lua init order: zapret-lib.lua -> zapret-antidpi.lua -> optional static preset
@@ -259,83 +354,45 @@ pub fn compile_production_args(
     Ok(args)
 }
 
-/// Compiles isolated scan-worker `winws2.exe` arguments constrained strictly to `target_ips`
-/// via `--wf-raw-filter` (both DstAddr and SrcAddr) and `--wf-priority=2000+slot`.
+/// Compiles `winws2.exe` arguments that try one strategy on connections from the local ports
+/// `lane` only. Workers on different lanes do not see each other's packets, and the running
+/// bypass skips all of them, so many can run at the same time.
 pub fn compile_scan_worker_args(
     install_dir: &Path,
     hostlists_dir: &Path,
     strategy: &StrategySpec,
-    target_ips: &[IpAddr],
-    worker_slot: u16,
+    lane: PortRange,
+    tun_ifidx: Option<u32>,
 ) -> Result<Vec<String>, StrategyError> {
-    if target_ips.is_empty() || target_ips.len() > 32 {
-        return Err(StrategyError::InvalidIp("target_ips must contain 1..=32 IPs".into()));
+    if strategy.protocol != "tls" && strategy.protocol != "http" {
+        return Err(StrategyError::NotForTcp(strategy.id.clone()));
     }
-    let mut filter_terms = Vec::new();
-    let mut has_v4 = false;
-    let mut has_v6 = false;
-    for ip in target_ips {
-        if ip.is_loopback() || ip.is_unspecified() {
-            return Err(StrategyError::InvalidIp(ip.to_string()));
-        }
-        match ip {
-            IpAddr::V4(v4) => {
-                has_v4 = true;
-                filter_terms.push(format!("ip.DstAddr={v4}"));
-                filter_terms.push(format!("ip.SrcAddr={v4}"));
-            }
-            IpAddr::V6(v6) => {
-                has_v6 = true;
-                filter_terms.push(format!("ipv6.DstAddr={v6}"));
-                filter_terms.push(format!("ipv6.SrcAddr={v6}"));
-            }
-        }
+    let mut filter = lane.inside();
+    if let Some(idx) = tun_ifidx {
+        filter = format!("ifIdx != {idx} and ({filter})");
     }
-    let l3 = match (has_v4, has_v6) {
-        (true, true) => "ipv4,ipv6",
-        (true, false) => "ipv4",
-        (false, true) => "ipv6",
-        (false, false) => unreachable!(),
-    };
 
     let winws2_dir = install_dir.join("winws2");
-    let priority = 2000 + (worker_slot % 99);
+    // Above the running bypass (0); lanes next to each other get different priorities.
+    let priority = 2000 + (lane.first / (lane.last - lane.first + 1).max(1)) % 99;
     let mut args = vec![
-        format!("--wf-l3={l3}"),
+        "--wf-l3=ipv4,ipv6".to_string(),
         format!("--wf-priority={priority}"),
         "--wf-filter-lan=1".to_string(),
         "--wf-filter-loopback=1".to_string(),
         "--wf-dup-check=1".to_string(),
-        "--wf-tcp-empty=1".to_string(),
     ];
-
-    if strategy.protocol == "tls" || strategy.protocol == "http" {
-        let ports = strategy.default_ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
-        args.push(format!("--wf-tcp-out={ports}"));
-        if strategy.requires_incoming {
-            args.push(format!("--wf-tcp-in={ports}"));
-        }
-    } else if strategy.protocol == "quic" {
-        let ports = strategy.default_ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
-        args.push(format!("--wf-udp-out={ports}"));
+    // The same packets as in the running bypass: what passed the check must work there too.
+    if strategy.requires_empty_tcp {
+        args.push("--wf-tcp-empty=1".to_string());
     }
 
-    for part in &strategy.wf_parts {
-        let fname = match part.as_str() {
-            "quic_initial_ietf" => "windivert_part.quic_initial_ietf.txt",
-            "discord_media" => "windivert_part.discord_media.txt",
-            "stun" => "windivert_part.stun.txt",
-            other => {
-                return Err(StrategyError::AllowlistRejected {
-                    arg: other.to_string(),
-                    reason: "unknown wf_part".into(),
-                })
-            }
-        };
-        args.push(format!("--wf-raw-part=@{}", winws2_dir.join("windivert.filter").join(fname).display()));
+    let ports = strategy.default_ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+    args.push(format!("--wf-tcp-out={ports}"));
+    if strategy.requires_incoming {
+        args.push(format!("--wf-tcp-in={ports}"));
     }
-
-    args.push(format!("--wf-raw-filter={}", filter_terms.join(" or ")));
+    args.push(format!("--wf-raw-filter={filter}"));
     args.push(format!("--lua-init=@{}", winws2_dir.join("lua").join("zapret-lib.lua").display()));
     args.push(format!("--lua-init=@{}", winws2_dir.join("lua").join("zapret-antidpi.lua").display()));
     if strategy.init_preset.as_deref() == Some("randomize_default_tls") {
@@ -351,12 +408,7 @@ pub fn compile_scan_worker_args(
     }
 
     if !strategy.default_ports.is_empty() {
-        let ports = strategy.default_ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
-        if strategy.protocol == "quic" {
-            args.push(format!("--filter-udp={ports}"));
-        } else {
-            args.push(format!("--filter-tcp={ports}"));
-        }
+        args.push(format!("--filter-tcp={ports}"));
     }
     if !strategy.filter_l7.is_empty() {
         args.push(format!("--filter-l7={}", strategy.filter_l7.join(",")));
@@ -475,7 +527,7 @@ pub fn validate_winws2_args(
     let l7_re = L7_RE.get_or_init(|| Regex::new(r"^(http|tls|quic|discord|stun)(,(http|tls|quic|discord|stun)){0,4}$").unwrap());
     let payload_re = PAYLOAD_RE.get_or_init(|| Regex::new(r"^(tls_client_hello|http_req|quic_initial|discord_ip_discovery|stun|empty)(,(tls_client_hello|http_req|quic_initial|discord_ip_discovery|stun|empty)){0,5}$").unwrap());
     let new_re = NEW_RE.get_or_init(|| Regex::new(r"^[a-z0-9_-]{1,48}$").unwrap());
-    let wf_filter_re = WF_FILTER_RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9.:=!() ]{4,1024}$").unwrap());
+    let wf_filter_re = WF_FILTER_RE.get_or_init(|| Regex::new(r"^(?:ifIdx|udp|tcp\.SrcPort|tcp\.DstPort|and|or|!=|[<>]=?|[0-9]{1,10}|[() ])+$").unwrap());
     let pos_re = POS_RE.get_or_init(|| Regex::new(r"^(?:-?[0-9]{1,5}|(?:abs|method|host|endhost|sld|midsld|endsld|extlen|sniext)(?:[+-][0-9]{1,4})?)(?:,(?:-?[0-9]{1,5}|(?:abs|method|host|endhost|sld|midsld|endsld|extlen|sniext)(?:[+-][0-9]{1,4})?)){0,9}$").unwrap());
     let seqovl_re = SEQOVL_RE.get_or_init(|| Regex::new(r"^(?:[0-9]{1,5}|#fake_default_(?:tls|http)|#fake_rnd_tls|(?:method|host|endhost|sld|midsld|endsld|sniext)(?:[+-][0-9]{1,4})?)$").unwrap());
     let blob_val_re = BLOB_VAL_RE.get_or_init(|| Regex::new(r"^(?:fake_default_(?:tls|http|quic)|fake_rnd_tls|quic_google|0x(?:[0-9a-fA-F]{2}){1,64})$").unwrap());
@@ -508,7 +560,13 @@ pub fn validate_winws2_args(
     let winws2_wf_dir = install_dir.join("winws2").join("windivert.filter");
 
     for arg in args {
-        if arg.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | ';' | '|' | '&' | '$' | '>')) {
+        // Port ranges of the packet filter are written with `<` and `>`.
+        let raw_filter = arg.starts_with("--wf-raw-filter=");
+        if arg.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '"' | '\'' | '`' | ';' | '|' | '&' | '$')
+                || c == '>' && !raw_filter
+        }) {
             return Err(StrategyError::AllowlistRejected {
                 arg: arg.clone(),
                 reason: "forbidden control or shell metacharacter".into(),
@@ -524,8 +582,7 @@ pub fn validate_winws2_args(
             });
         };
 
-        // `<` is only permitted inside --out-range and --in-range
-        if val.contains('<') && flag != "--out-range" && flag != "--in-range" {
+        if val.contains('<') && !raw_filter && flag != "--out-range" && flag != "--in-range" {
             return Err(StrategyError::AllowlistRejected {
                 arg: arg.clone(),
                 reason: "forbidden '<' outside range flag".into(),
@@ -570,7 +627,7 @@ pub fn validate_winws2_args(
                 }
             }
             "--wf-raw-filter" => {
-                if !allow_raw_filter || !wf_filter_re.is_match(val) {
+                if !allow_raw_filter || val.len() > 1024 || !wf_filter_re.is_match(val) {
                     return Err(StrategyError::AllowlistRejected { arg: arg.clone(), reason: "invalid or disallowed wf-raw-filter".into() });
                 }
             }
@@ -696,7 +753,7 @@ pub fn validate_winws2_args(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::Ipv4Addr;
 
     #[test]
     fn all_45_catalog_strategies_compile_and_pass_allowlist() {
@@ -712,7 +769,7 @@ mod tests {
                 strategy: strat.clone(),
                 block_quic_fallback: false,
             };
-            let args = compile_production_args(install, hostlists, &[prof], &[], None)
+            let args = compile_production_args(install, hostlists, &[prof], &[], CaptureLimits::default())
                 .unwrap_or_else(|e| panic!("strategy {} failed compile/allowlist: {}", strat.id, e));
             assert!(args.iter().any(|a| a.starts_with("--lua-desync=")));
         }
@@ -734,34 +791,112 @@ mod tests {
                 block_quic_fallback: false,
             }],
             &[IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10))],
-            Some(12),
+            CaptureLimits { tun_ifidx: Some(12), probe_ports: Some(PROBE_PORTS) },
         )
         .unwrap();
 
         assert!(args.contains(&"--lua-desync=multisplit:pos=1,midsld".to_string()));
-        assert!(args.iter().any(|a| a.starts_with("--wf-raw-filter=") && a.contains("ifIdx != 12")));
+        // Neither the VPN tunnel nor our own checks are touched.
+        assert!(args.contains(
+            &"--wf-raw-filter=ifIdx != 12 and (udp or ((tcp.SrcPort < 40000 or tcp.SrcPort > 43999) \
+              and (tcp.DstPort < 40000 or tcp.DstPort > 43999)))"
+                .to_string()
+        ));
         assert!(args.iter().any(|a| a.starts_with("--ipset-exclude-ip=") && a.contains("198.51.100.10")));
     }
 
     #[test]
-    fn scan_worker_isolates_ipv4_and_ipv6_endpoints() {
+    fn scan_workers_see_only_their_own_ports() {
         let cat = load_embedded_strategies().unwrap();
-        let strat = &cat.strategies[0];
         let install = Path::new(r"C:\Program Files\Reopen");
         let hostlists = Path::new(r"C:\ProgramData\Reopen\hostlists");
-        let args = compile_scan_worker_args(
-            install,
-            hostlists,
-            strat,
-            &[
-                IpAddr::V4(Ipv4Addr::new(23, 15, 142, 182)),
-                IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 1)),
-            ],
-            3,
-        )
-        .unwrap();
-        assert!(args.contains(&"--wf-priority=2003".to_string()));
-        assert!(args.iter().any(|a| a.contains("ip.DstAddr=23.15.142.182") && a.contains("ip.SrcAddr=23.15.142.182")));
+        let lane = PortRange { first: 40_032, last: 40_063 };
+        for strat in cat.strategies.iter().filter(|s| s.protocol == "tls") {
+            let args = compile_scan_worker_args(install, hostlists, strat, lane, Some(7))
+                .unwrap_or_else(|e| panic!("{}: {e}", strat.id));
+            assert!(args.contains(
+                &"--wf-raw-filter=ifIdx != 7 and ((tcp.SrcPort >= 40032 and tcp.SrcPort <= 40063) \
+                  or (tcp.DstPort >= 40032 and tcp.DstPort <= 40063))"
+                    .to_string()
+            ));
+            let priority = args.iter().find_map(|a| a.strip_prefix("--wf-priority=")).unwrap();
+            assert!(priority.parse::<u16>().unwrap() >= 2000);
+        }
+        let udp = cat.strategies.iter().find(|s| s.protocol == "stun").unwrap();
+        assert!(compile_scan_worker_args(install, hostlists, udp, lane, None).is_err());
+    }
+
+    fn entry(strategy: &str, weight: u32, domains: &[&str]) -> BypassEntry {
+        BypassEntry {
+            strategy_id: strategy.into(),
+            domains: domains.iter().map(|d| (d.to_string(), weight)).collect(),
+        }
+    }
+
+    /// Strategy the engine would use for `host`: the first list with the host or a parent of it.
+    fn strategy_for(plan: &[(String, Vec<String>)], host: &str) -> Option<String> {
+        plan.iter()
+            .find(|(_, list)| list.iter().any(|d| host == d || host.ends_with(&format!(".{d}"))))
+            .map(|(s, _)| s.clone())
+    }
+
+    #[test]
+    fn a_shared_domain_goes_to_the_surest_strategy_only() {
+        let plan = plan_profiles(&[
+            entry("a", 1, &["instagram.example", "cdn.example"]),
+            entry("b", 5, &["facebook.example", "CDN.example "]),
+            entry("c", 5, &["cdn.example"]),
+        ]);
+        assert_eq!(strategy_for(&plan, "img.cdn.example").as_deref(), Some("b"));
+        let lists = plan.iter().filter(|(_, l)| l.iter().any(|d| d == "cdn.example")).count();
+        assert_eq!(lists, 1);
+        assert_eq!(strategy_for(&plan, "instagram.example").as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_subdomain_is_matched_before_its_parent() {
+        // Both strategies have a parent and a subdomain of the other: two lists are not enough.
+        let plan = plan_profiles(&[
+            entry("a", 1, &["cloud.example", "x.media.example"]),
+            entry("b", 1, &["media.example", "shop.cloud.example"]),
+            entry("a", 1, &["eu.shop.cloud.example"]),
+        ]);
+        for (host, want) in [
+            ("cloud.example", "a"),
+            ("www.cloud.example", "a"),
+            ("shop.cloud.example", "b"),
+            ("img.shop.cloud.example", "b"),
+            ("eu.shop.cloud.example", "a"),
+            ("media.example", "b"),
+            ("x.media.example", "a"),
+        ] {
+            assert_eq!(strategy_for(&plan, host).as_deref(), Some(want), "{host}: {plan:?}");
+        }
+        // Without conflicts there is one list per strategy.
+        let plan = plan_profiles(&[
+            entry("a", 1, &["one.example", "www.one.example"]),
+            entry("a", 1, &["two.example"]),
+            entry("b", 1, &["three.example"]),
+        ]);
+        assert_eq!(plan.len(), 2);
+        assert!(plan_profiles(&[]).is_empty());
+    }
+
+    #[test]
+    fn unchanged_hostlist_is_not_rewritten() {
+        let dir = std::env::temp_dir().join(format!("reopen-hostlist-{}", std::process::id()));
+        let path = dir.join("profile-0.txt");
+        let list = |d: &[&str]| d.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(write_hostlist_file(&path, &list(&["b.example", "a.example"])).unwrap(), 2);
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(old).unwrap();
+        drop(file);
+        write_hostlist_file(&path, &list(&["a.example", "b.example"])).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
+        write_hostlist_file(&path, &list(&["a.example"])).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a.example\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -781,6 +916,9 @@ mod tests {
             vec!["--wf-raw=true".into()],
             vec![r"--writable=C:\Temp".into()],
             vec!["--wf-tcp-out=443;calc".into()],
+            vec!["--wf-raw-filter=true".into()],
+            vec!["--wf-raw-filter=ip.DstAddr=192.0.2.1".into()],
+            vec!["--wf-tcp-out=443>x".into()],
         ];
         for attack in attacks {
             assert!(

@@ -11,6 +11,7 @@ import {
   X,
   Radar,
   Globe,
+  LoaderCircle,
   TriangleAlert,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -643,6 +644,9 @@ export const HomeScreen: React.FC = () => {
                     </span>
 
                     {tile === 'works' && <Check size={13} strokeWidth={1.75} aria-hidden="true" />}
+                    {tile === 'checking' && (
+                      <LoaderCircle size={13} strokeWidth={1.6} className="icon-spin" aria-label={t('badges.scanning')} />
+                    )}
                     {tile === 'failed' && <X size={13} strokeWidth={1.75} aria-label={t('badges.failed')} />}
                     {tile === 'vpn_works' && (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 500 }}>

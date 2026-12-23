@@ -6,6 +6,8 @@ pub mod catalog;
 pub mod diagnostics;
 pub mod dns;
 pub mod domain;
+pub mod download;
+pub mod files;
 pub mod integrity;
 pub mod probe;
 pub mod profiles;

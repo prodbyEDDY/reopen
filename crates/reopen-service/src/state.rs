@@ -3,6 +3,7 @@
 
 use chrono::{DateTime, Utc};
 use reopen_core::catalog::ServiceCatalog;
+use reopen_core::files::{backup_path, write_with_backup};
 use reopen_ipc::{
     AppSettings, BlockClassification, CustomDomainEntry, ServiceRoute, ServiceRuntimeStatus,
     ServiceState, SubscriptionInfo, VpnServerSummary,
@@ -96,26 +97,100 @@ impl Default for PersistedState {
 
 impl PersistedState {
     /// Missing fields take defaults (new versions add settings). A file that can't be parsed is
-    /// kept as `state.json.bad` for diagnostics instead of being silently overwritten.
+    /// kept as `state.json.bad` for diagnostics, and the previous version is used instead.
     pub fn load(path: &Path) -> Self {
-        let Ok(bytes) = std::fs::read(path) else { return Self::default() };
-        match serde_json::from_slice::<PersistedState>(&bytes) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::error!("state.json unreadable ({e}); starting with defaults");
-                let _ = std::fs::copy(path, path.with_extension("json.bad"));
-                Self::default()
+        let missing = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        let read = |p: &Path| std::fs::read(p).map(|bytes| serde_json::from_slice::<PersistedState>(&bytes));
+        let mut found = read(path);
+        // Held by an antivirus or a backup program, as happens while Windows starts.
+        for _ in 0..20 {
+            if !found.as_ref().is_err_and(|e| !missing(e)) {
+                break;
             }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            found = read(path);
+        }
+        match found {
+            Ok(Ok(state)) => return state,
+            // A first start, or removed by hand to start over.
+            Err(e) if missing(&e) => return Self::default(),
+            Ok(Err(e)) => {
+                tracing::error!("state.json unreadable: {e}");
+                // Moved, not copied: the next save must not turn it into the backup.
+                let _ = std::fs::rename(path, path.with_extension("json.bad"));
+            }
+            Err(e) => tracing::error!("state.json not read: {e}"),
+        }
+        match read(&backup_path(path)) {
+            Ok(Ok(state)) => {
+                tracing::warn!("settings taken from the previous version of state.json");
+                state
+            }
+            _ => Self::default(),
         }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        write_with_backup(path, &serde_json::to_vec_pretty(self)?)
+    }
+
+    /// Country whose blocks matter: chosen by the user, or the one of the network.
+    pub fn country(&self) -> String {
+        let valid = |c: &String| c.len() == 2;
+        self.settings
+            .country_override
+            .clone()
+            .filter(valid)
+            .or_else(|| self.profile().map(|r| r.country_code.clone()).filter(valid))
+            .unwrap_or_else(|| "RU".to_string())
+    }
+
+    /// A new network of a provider that was scanned before (another router, another city) starts
+    /// with the results from there: the filters are the provider's. Returns `true` if it did.
+    pub fn inherit_results(&mut self) -> bool {
+        let Some(own) = self.profile() else { return false };
+        if own.asn.is_none() || !own.results.is_empty() || !own.custom_results.is_empty() {
+            return false;
         }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(&tmp, path)
+        let donor = self
+            .profiles
+            .iter()
+            .filter(|(id, r)| **id != self.current_profile && r.asn == own.asn && !r.results.is_empty())
+            .max_by_key(|(_, r)| r.last_scan_at)
+            .map(|(_, r)| (r.results.clone(), r.custom_results.clone(), r.last_scan_at));
+        let Some((results, custom_results, last_scan_at)) = donor else { return false };
+        let own = self.profile_mut();
+        own.results = results;
+        own.custom_results = custom_results;
+        own.last_scan_at = last_scan_at;
+        true
+    }
+
+    /// Strategies that worked, the most promising for this network first: here, then with the
+    /// same provider, then in the same country; the more services one opens the better.
+    pub fn known_strategies(&self) -> Vec<String> {
+        let here = self.profile();
+        let country = self.country();
+        let mut score: BTreeMap<&str, u32> = BTreeMap::new();
+        for (id, rec) in &self.profiles {
+            let weight = if *id == self.current_profile {
+                10_000
+            } else if rec.asn.is_some() && rec.asn == here.and_then(|r| r.asn) {
+                100
+            } else if rec.country_code == country {
+                1
+            } else {
+                continue;
+            };
+            for r in rec.results.values().chain(rec.custom_results.values()) {
+                if let (ServiceState::Ok, Some(s)) = (r.state, &r.strategy_id) {
+                    *score.entry(s).or_default() += weight;
+                }
+            }
+        }
+        let mut ranked: Vec<(&str, u32)> = score.into_iter().collect();
+        ranked.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        ranked.into_iter().map(|(s, _)| s.to_string()).collect()
     }
 
     pub fn profile(&self) -> Option<&ProfileRecord> {
@@ -260,9 +335,11 @@ mod tests {
     fn state_roundtrips_through_disk() {
         let dir = std::env::temp_dir().join(format!("reopen-state-{}", std::process::id()));
         let path = dir.join("state.json");
-        let mut st = PersistedState::default();
-        st.bypass_on = true;
-        st.current_profile = "abc".into();
+        let mut st = PersistedState {
+            bypass_on: true,
+            current_profile: "abc".into(),
+            ..Default::default()
+        };
         st.profile_mut().country_code = "VN".into();
         st.save(&path).unwrap();
         let back = PersistedState::load(&path);
@@ -288,5 +365,78 @@ mod tests {
         assert!(!st.bypass_on);
         assert!(dir.join("state.json.bad").exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_damaged_file_is_replaced_by_the_previous_version() {
+        let dir = std::env::temp_dir().join(format!("reopen-state-backup-{}", std::process::id()));
+        let path = dir.join("state.json");
+        let mut st = PersistedState { bypass_on: true, ..Default::default() };
+        st.save(&path).unwrap();
+        st.vpn_on = true;
+        st.save(&path).unwrap();
+        std::fs::write(&path, vec![0u8; 512]).unwrap(); // typical after a power cut
+        let back = PersistedState::load(&path);
+        assert!(back.bypass_on && !back.vpn_on);
+        // Saving and damaging again must not lose the good copy.
+        back.save(&path).unwrap();
+        back.save(&path).unwrap();
+        std::fs::write(&path, b"").unwrap();
+        assert!(PersistedState::load(&path).bypass_on);
+        // Deleted on purpose: a clean start, no matter what the backup says.
+        std::fs::write(&path, b"{}").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(!PersistedState::load(&path).bypass_on);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn result(state: ServiceState, strategy: &str) -> ScanResult {
+        ScanResult {
+            state,
+            strategy_id: (!strategy.is_empty()).then(|| strategy.to_string()),
+            classification: None,
+            dns_blocked: false,
+            checked_at: Utc::now(),
+        }
+    }
+
+    fn network(country: &str, asn: Option<u32>, days_ago: i64, results: &[(&str, &str)]) -> ProfileRecord {
+        ProfileRecord {
+            country_code: country.into(),
+            asn,
+            last_scan_at: (!results.is_empty()).then(|| Utc::now() - chrono::Duration::days(days_ago)),
+            results: results.iter().map(|(id, s)| (id.to_string(), result(ServiceState::Ok, s))).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_new_router_of_a_known_provider_starts_with_its_results() {
+        let mut st = PersistedState { current_profile: "new".into(), ..Default::default() };
+        st.profiles.insert("old".into(), network("VN", Some(64500), 30, &[("steam", "a")]));
+        st.profiles.insert("recent".into(), network("VN", Some(64500), 2, &[("steam", "b")]));
+        st.profiles.insert("other".into(), network("VN", Some(64501), 0, &[("steam", "c")]));
+        st.profiles.insert("new".into(), network("VN", None, 0, &[]));
+        assert!(!st.inherit_results(), "the provider is not known yet");
+        st.profile_mut().asn = Some(64500);
+        assert!(st.inherit_results());
+        assert_eq!(st.profile().unwrap().results["steam"].strategy_id.as_deref(), Some("b"));
+        assert!(!st.inherit_results(), "own results are never replaced");
+        st.current_profile = "abroad".into();
+        st.profiles.insert("abroad".into(), network("DE", Some(64999), 0, &[]));
+        assert!(!st.inherit_results());
+    }
+
+    #[test]
+    fn strategies_that_worked_nearby_come_first() {
+        let mut st = PersistedState { current_profile: "here".into(), ..Default::default() };
+        st.profiles.insert("here".into(), network("RU", Some(1), 0, &[("a", "mine")]));
+        st.profiles.insert("isp".into(), network("RU", Some(1), 0, &[("a", "isp"), ("b", "isp")]));
+        st.profiles.insert("city".into(), network("RU", Some(2), 0, &[("a", "city"), ("b", "city"), ("c", "city")]));
+        st.profiles.insert("abroad".into(), network("VN", Some(3), 0, &[("a", "abroad")]));
+        assert_eq!(st.known_strategies(), ["mine", "isp", "city"]);
+        st.profile_mut().results.insert("x".into(), result(ServiceState::Failed, "failed"));
+        assert!(!st.known_strategies().contains(&"failed".to_string()));
+        assert!(PersistedState::default().known_strategies().is_empty());
     }
 }

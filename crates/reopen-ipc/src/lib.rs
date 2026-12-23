@@ -18,6 +18,8 @@ pub enum ErrorCode {
     NetworkOffline,
     WhitelistMode,
     ConflictDetected,
+    /// Game mode is on: nothing that needs the driver may start.
+    GamePaused,
     CatalogSignatureInvalid,
     Internal,
 }
@@ -299,6 +301,7 @@ pub struct RpcResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", content = "data", rename_all = "camelCase")]
+#[allow(clippy::large_enum_variant)] // a handful of short-lived values, boxing gains nothing
 pub enum ServiceEvent {
     StatusChanged(SystemStatus),
     ScanProgress {

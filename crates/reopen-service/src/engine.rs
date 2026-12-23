@@ -4,44 +4,41 @@
 //! Design: every RPC that changes the desired state updates `SystemStatus`/`PersistedState`
 //! and then calls [`Engine::reconcile`], which brings the running processes and DNS in line
 //! with the desired state. All long operations run without holding the status lock.
+//!
+//! * `network` — which network this is, whose it is, is it online
+//! * `scan` — is a service blocked, and which strategy opens it
+//! * `checks` — do the opened services still work
 
-use crate::dnsprobe::{self, DnsAnswer};
-use crate::netcfg::{self, AdapterInfo, SystemDnsRunner};
+mod checks;
+mod network;
+mod scan;
+
+use crate::adapters::{self, AdapterInfo};
+use crate::netcfg::{self, SystemDnsRunner};
 use crate::paths::Paths;
 use crate::pipe_server::ServiceStateStore;
 use crate::procs::ManagedProcess;
-use crate::state::{ProfileRecord, ScanResult};
+use crate::safe_dns;
+use crate::state::PersistedState;
 use crate::supervisor::{AutoCheckTracker, RestartBackoff};
-use chrono::Utc;
+use crate::webprobe::{Origin, BROWSER_UA};
 use reopen_core::catalog::{CatalogService, ServiceCatalog};
-use reopen_core::dns::{
-    load_snapshot, plan_apply_safe_dns, plan_restore_dns, save_snapshot, DnsCommandRunner,
-    SAFE_DNS_IPV4,
-};
 use reopen_core::integrity::verify_winws2_bundle;
-use reopen_core::probe::{
-    detect_network_isp, probe_http_download, probe_tcp, resolve_doh, HttpDownloadResult,
-    DEFAULT_DOH_ENDPOINTS,
-};
-use reopen_core::scanner::{pick_best_strategy, rank_candidate_strategies, MIN_VERIFICATION_BYTES};
 use reopen_core::singbox::{
     enforce_mutual_domain_exclusion, generate_ephemeral_probe_config, generate_singbox_config,
     SingboxGenOptions, TUN_INTERFACE_NAME,
 };
 use reopen_core::strategy::{
-    compile_production_args, compile_scan_worker_args, write_hostlist_file, ServiceProfileInput,
-    StrategyCatalog, StrategySpec,
+    compile_production_args, plan_profiles, write_hostlist_file, BypassEntry, CaptureLimits,
+    ServiceProfileInput, StrategyCatalog, StrategySpec, PROBE_PORTS,
 };
-use reopen_ipc::{
-    BlockClassification, DnsMode, ScanDepth, ScanScope, ServiceEvent, ServiceRoute, ServiceState,
-    SystemStatus,
-};
+use reopen_ipc::{DnsMode, ServiceEvent, ServiceRoute, ServiceState, SystemStatus};
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::Ordering;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 pub const WINWS2_READY_MARKER: &str = "windivert initialized";
 /// Ed25519 public key (64 hex chars) for signed catalog updates, baked in at release build time:
@@ -69,13 +66,8 @@ fn load_cached_catalog(paths: &Paths, embedded: &ServiceCatalog) -> Option<Servi
 /// Defines a separate randomized fake (`fake_rnd_tls`) so profiles that don't use the preset keep
 /// the stock `fake_default_tls` they were verified with.
 const TLS_RND_LUA: &str = "fake_rnd_tls = tls_mod(fake_default_tls,'rnd,rndsni')\n";
-const BROWSER_UA: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
-const SCAN_CONCURRENCY: usize = 3;
-/// IPs in one scan worker filter (each costs ~50 chars of the WinDivert filter; spec 5.5).
-const MAX_WORKER_IPS: usize = 12;
 /// Strategies that work most often on Russian TSPU (bol-van preset2 profiles and community
 /// reports, 2025–2026), tried first in Russia — the same role as the "ASN top" list of
 /// Section 5.4 (b), but shipped with the app so it works without any server.
@@ -89,40 +81,104 @@ const RU_PREFERRED: &[&str] = &[
     "tls-t2-fake-badseq",
     "tls-t3-hostfakesplit-autottl",
 ];
-/// Time to spend looking for a working strategy per service.
-const FAST_SCAN_BUDGET: Duration = Duration::from_secs(90);
-const DEEP_SCAN_BUDGET: Duration = Duration::from_secs(300);
 /// A child must stay up this long before its crash counter is reset (Section 5.7).
 const STABLE_AFTER: Duration = Duration::from_secs(60);
-/// Control hosts for the "is there internet at all" preflight (neutral, foreign).
-const CONTROL_URLS: &[&str] = &[
-    "https://speed.cloudflare.com/__down?bytes=131072",
-    "https://www.microsoft.com/robots.txt",
-];
-/// Domestic RU hosts used to recognise the mobile "whitelist only" regime.
-const RU_WHITELIST_URLS: &[&str] = &["https://ya.ru/", "https://www.gosuslugi.ru/"];
-/// Network info endpoints (country / ISP / ASN). Mentioned in PRIVACY.md.
-const ISP_ENDPOINTS: &[&str] = &["https://ipwho.is/", "https://ipinfo.io/json"];
+/// Why a running VPN has no connection (`diagnose_vpn`), as opposed to one that did not start.
+const VPN_VERDICTS: [&str; 3] = ["protocol_blocked", "server_unreachable", "clock_wrong"];
+/// VPN server names are resolved again after this time.
+const VPN_IPS_FRESH: Duration = Duration::from_secs(30 * 60);
+/// Pause after Safe DNS could not be set or did not work.
+const DNS_RETRY: Duration = Duration::from_secs(300);
+const DNS_CHECK_EVERY: Duration = Duration::from_secs(50);
+
+/// Addresses of the VPN servers, kept so that they are not resolved on every reconcile.
+#[derive(Clone)]
+struct VpnIps {
+    /// Hash of the server hosts.
+    key: u64,
+    at: Instant,
+    ips: Vec<IpAddr>,
+}
+
+/// One of the two engines (`winws2`, `sing-box`) and its restarts.
+#[derive(Default)]
+struct Child {
+    process: Option<ManagedProcess>,
+    /// Arguments or config it was started with last.
+    config: String,
+    started: Option<Instant>,
+    backoff: RestartBackoff,
+    /// Crashed or did not start: not before this moment.
+    retry_at: Option<Instant>,
+    /// Shown to the user until the next successful start.
+    error: Option<String>,
+}
+
+impl Child {
+    fn is_running(&mut self) -> bool {
+        self.process.as_mut().is_some_and(|p| p.is_running())
+    }
+
+    /// A pause after a failure is for the same configuration only: another one may work.
+    fn may_start(&self, config: &str) -> bool {
+        self.config != config || self.retry_is_due()
+    }
+
+    fn retry_is_due(&self) -> bool {
+        self.retry_at.is_none_or(|t| Instant::now() >= t)
+    }
+
+    fn started(&mut self, process: ManagedProcess, config: String) {
+        self.process = Some(process);
+        self.config = config;
+        self.started = Some(Instant::now());
+        self.retry_at = None;
+        self.error = None;
+    }
+
+    /// `code` is shown at once when it did not start, and after the quick restarts when it
+    /// started and crashed later.
+    fn failed(&mut self, code: &str, show_now: bool) {
+        let (delay, give_notice) = self.backoff.next_restart();
+        self.retry_at = Some(Instant::now() + delay);
+        self.started = None;
+        if show_now || give_notice {
+            self.error = Some(code.to_string());
+        }
+    }
+
+    async fn stop(&mut self) -> bool {
+        self.started = None;
+        match self.process.take() {
+            Some(p) => {
+                p.kill().await;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Not wanted any more: the next start begins with a clean record.
+    fn reset(&mut self) {
+        self.config.clear();
+        self.backoff.record_stable();
+        self.retry_at = None;
+        self.error = None;
+    }
+}
 
 #[derive(Default)]
 struct Runtime {
-    winws2: Option<ManagedProcess>,
-    winws2_args: Vec<String>,
-    winws2_backoff: RestartBackoff,
-    winws2_retry_at: Option<Instant>,
-    singbox: Option<ManagedProcess>,
-    singbox_config: String,
-    singbox_backoff: RestartBackoff,
-    singbox_retry_at: Option<Instant>,
-    dns_applied: bool,
-    wintun_ifidx: Option<u32>,
+    winws2: Child,
+    singbox: Child,
     vpn_server_ips: Vec<IpAddr>,
-    winws2_started: Option<Instant>,
-    singbox_started: Option<Instant>,
+    vpn_ips: Option<VpnIps>,
     /// After a Safe DNS failure: don't retry before this moment.
     dns_retry_at: Option<Instant>,
-    /// (hash of server hosts, resolved IPs) — avoids re-resolving on every reconcile.
-    vpn_ip_cache: Option<(u64, Vec<IpAddr>)>,
+    dns_failed: bool,
+    /// When Safe DNS in use was last asked whether it still answers, and how often it did not.
+    dns_checked: Option<Instant>,
+    dns_silent: u8,
 }
 
 /// Cached integrity results keyed by file size + mtime (hashing 80 MB on every reconcile is slow).
@@ -158,147 +214,101 @@ pub struct Engine {
     #[cfg(windows)]
     job: Option<crate::supervisor::ChildJobObject>,
     rt: Mutex<Runtime>,
-    ip_locks: std::sync::Mutex<BTreeSet<IpAddr>>,
-    auto_check: std::sync::Mutex<AutoCheckTracker>,
-    last_auto_check: std::sync::Mutex<Option<Instant>>,
     adapters: std::sync::Mutex<Vec<AdapterInfo>>,
+    /// Wakes the background loop to look at the network again.
+    pub network_changed: Arc<Notify>,
+    network: Mutex<network::Memory>,
+    checks: std::sync::Mutex<checks::Schedule>,
+    /// One round of checks at a time.
+    check_lock: Mutex<()>,
+    /// One scan at a time, started by the user or by a check.
+    scan_lock: Mutex<()>,
+    /// One measurement of the VPN servers at a time: they share a config file.
+    ping_lock: Mutex<()>,
+    /// Stops the scan of a check: the user wants to scan, or a game started.
+    pub check_stop: StopButton,
+    /// Services that a check is looking for a new strategy for right now.
+    repicking: std::sync::Mutex<BTreeSet<String>>,
+    hosts: std::sync::Mutex<scan::HostCache>,
+    http: std::sync::Mutex<Option<(Option<Ipv4Addr>, reqwest::Client)>>,
+    /// The ports of our checks are never given to other programs, so the bypass may always
+    /// leave them alone; otherwise only while checks run.
+    probe_ports_free: AtomicBool,
+    /// We started WinDivert at least once since it was last unloaded.
+    driver_loaded: AtomicBool,
+    /// Interface of our VPN tunnel, 0 = the VPN is off.
+    tunnel: AtomicU32,
+    /// Seconds that the clock of this PC is behind, by the last site that answered.
+    clock_error: AtomicI64,
+    dns_work: std::sync::Mutex<()>,
     /// Set on service stop: no reconcile may start anything or touch DNS any more.
-    shutting_down: std::sync::atomic::AtomicBool,
-    /// PIDs of scan workers / probe sing-box (not conflicts).
-    worker_pids: std::sync::Mutex<BTreeSet<u32>>,
+    shutting_down: AtomicBool,
     /// Anti-cheat the user chose to ignore ("turn bypass on anyway"), until it exits.
     game_override: std::sync::Mutex<Option<String>>,
     bin_cache: std::sync::Mutex<BinCache>,
-    last_child_pids: std::sync::Mutex<Vec<u32>>,
 }
 
-/// Something that the scanner probes: a catalog service or a user domain.
-#[derive(Debug, Clone)]
-struct ScanTarget {
-    id: String,
-    is_custom: bool,
-    infra_group: String,
-    endpoints: Vec<String>,
-    /// Catalog says only VPN helps (ip/geo block) or the user routed it to VPN.
-    vpn_route: bool,
-    /// Below this download speed the service counts as throttled (catalog `throttleKbps`).
-    throttle_kbps: Option<u32>,
+/// Tells everybody who waits for it to stop, and those who come later that it was pressed.
+#[derive(Default)]
+pub struct StopButton {
+    pressed: AtomicBool,
+    wake: Notify,
 }
 
-#[derive(Debug, Clone)]
-struct Resolved {
-    /// host -> IPv4 (preferred) or IPv6 addresses from DoH
-    by_host: BTreeMap<String, Vec<IpAddr>>,
-    all: Vec<IpAddr>,
-}
-
-fn host_of(url: &str) -> Option<String> {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
-}
-
-fn dl_ok(r: &HttpDownloadResult) -> bool {
-    r.status.is_some() && !r.stalled_after_initial_bytes
-}
-
-fn is_geo_block(r: &HttpDownloadResult) -> bool {
-    matches!(r.status, Some(451)) || (matches!(r.status, Some(403)) && r.geo_block_body_hint)
-}
-
-/// Throttled = the biggest download (>= 64 KB, enough to measure) is slower than the
-/// catalog threshold for this service (`throttleKbps`, Section 5.3 #5).
-fn is_throttled(t: &ScanTarget, res: &[HttpDownloadResult]) -> bool {
-    let Some(th) = t.throttle_kbps else { return false };
-    res.iter()
-        .filter(|r| r.bytes_read >= 64 * 1024)
-        .filter_map(|r| r.throughput_kbps)
-        .max()
-        .map(|kbps| kbps < th)
-        .unwrap_or(false)
-}
-
-/// TLS fingerprints used by the scanner (Section 5.3 #3 and #7).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum TlsVer {
-    /// What modern Chrome/Edge send: TLS 1.3 with a post-quantum X25519MLKEM768 key share.
-    /// The ClientHello is ~1.8 KB and does not fit in one packet — DPI treats it differently.
-    Chrome,
-    /// Classic small TLS 1.3 ClientHello (X25519 / P-256 only).
-    V13,
-    /// TLS 1.2 only.
-    V12,
-}
-
-fn tls_config(tls: TlsVer) -> Option<rustls::ClientConfig> {
-    use rustls::crypto::aws_lc_rs;
-    let mut provider = aws_lc_rs::default_provider();
-    if tls != TlsVer::Chrome {
-        provider.kx_groups = vec![aws_lc_rs::kx_group::X25519, aws_lc_rs::kx_group::SECP256R1];
+impl StopButton {
+    pub fn press(&self) {
+        self.pressed.store(true, Ordering::SeqCst);
+        self.wake.notify_waiters();
     }
-    let versions: &[&rustls::SupportedProtocolVersion] = match tls {
-        TlsVer::V12 => &[&rustls::version::TLS12],
-        _ => &[&rustls::version::TLS13],
-    };
-    let roots = rustls::RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    let mut cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(provider))
-        .with_protocol_versions(versions)
-        .ok()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    if tls == TlsVer::Chrome {
-        // Real Chrome sends ~1.8 KB (GREASE, ECH, padding), i.e. two TCP segments; rustls with
-        // ML-KEM sends ~1.4 KB. Pad with extra ALPN ids (servers ignore unknown ones and pick
-        // http/1.1) so the hello is split across segments like Chrome's.
-        for i in 0..14 {
-            cfg.alpn_protocols.push(format!("x-reopen-pad-{i:02}-0123456789abcd").into_bytes());
-        }
+
+    pub fn reset(&self) {
+        self.pressed.store(false, Ordering::SeqCst);
     }
-    Some(cfg)
-}
 
-fn probe_client(host: &str, addrs: &[IpAddr], tls: TlsVer) -> Option<reqwest::Client> {
-    let sock: Vec<SocketAddr> = addrs.iter().map(|ip| SocketAddr::new(*ip, 443)).collect();
-    let mut b = reqwest::Client::builder()
-        .use_preconfigured_tls(tls_config(tls)?)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(CONNECT_TIMEOUT)
-        .pool_max_idle_per_host(0)
-        .user_agent(BROWSER_UA)
-        .no_proxy();
-    if !sock.is_empty() {
-        b = b.resolve_to_addrs(host, &sock);
+    pub fn is_pressed(&self) -> bool {
+        self.pressed.load(Ordering::SeqCst)
     }
-    b.build().ok()
-}
 
-fn plain_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .user_agent(BROWSER_UA)
-        .no_proxy()
-        .build()
-        .unwrap_or_default()
-}
-
-/// Simple guard for the per-IP locks used to isolate parallel scan workers (Section 5.5).
-struct IpGuard<'a> {
-    engine: &'a Engine,
-    ips: Vec<IpAddr>,
-}
-
-impl Drop for IpGuard<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut set) = self.engine.ip_locks.lock() {
-            for ip in &self.ips {
-                set.remove(ip);
+    /// Returns when the button is pressed, at once if it was before.
+    pub async fn pressed(&self) {
+        loop {
+            let mut woken = std::pin::pin!(self.wake.notified());
+            // Registered before the look, so that a press in between is not missed.
+            woken.as_mut().enable();
+            if self.is_pressed() {
+                return;
             }
+            woken.await;
         }
     }
+}
+
+/// Strategies for services that were not checked on this network yet.
+#[derive(Debug, Default)]
+struct Guesses {
+    /// What opened another service on the same infrastructure here.
+    by_group: BTreeMap<String, String>,
+    /// What opens most services here or on similar networks.
+    general: String,
+}
+
+impl Guesses {
+    fn for_service(&self, svc: &CatalogService) -> &str {
+        self.by_group.get(&svc.infra_group).unwrap_or(&self.general)
+    }
+}
+
+/// Latency through one server of the probe sing-box on `port`; `None` = no answer.
+async fn measure_ping(server_id: &str, port: u16) -> Option<u32> {
+    let password = reopen_core::singbox::PROBE_SOCKS_PASSWORD;
+    let proxy = reqwest::Proxy::all(format!("socks5h://{server_id}:{password}@127.0.0.1:{port}")).ok()?;
+    let client = reqwest::Client::builder().proxy(proxy).timeout(Duration::from_secs(5)).build().ok()?;
+    let ask = || client.get("https://www.gstatic.com/generate_204").send();
+    // First request warms the connection up, the second is measured.
+    let _ = ask().await;
+    let started = Instant::now();
+    let answer = ask().await.ok()?;
+    (answer.status().as_u16() < 500).then(|| started.elapsed().as_millis() as u32)
 }
 
 impl Engine {
@@ -323,16 +333,26 @@ impl Engine {
             } else {
                 None
             },
-            rt: Mutex::new(Runtime::default()),
-            ip_locks: std::sync::Mutex::new(BTreeSet::new()),
-            auto_check: std::sync::Mutex::new(AutoCheckTracker::default()),
-            last_auto_check: std::sync::Mutex::new(None),
-            adapters: std::sync::Mutex::new(Vec::new()),
-            shutting_down: std::sync::atomic::AtomicBool::new(false),
-            worker_pids: std::sync::Mutex::new(BTreeSet::new()),
+            rt: Mutex::default(),
+            adapters: std::sync::Mutex::default(),
+            network_changed: Arc::default(),
+            network: Mutex::default(),
+            checks: std::sync::Mutex::default(),
+            check_lock: Mutex::default(),
+            scan_lock: Mutex::default(),
+            ping_lock: Mutex::default(),
+            check_stop: StopButton::default(),
+            repicking: std::sync::Mutex::default(),
+            hosts: std::sync::Mutex::default(),
+            http: std::sync::Mutex::default(),
+            probe_ports_free: AtomicBool::new(true),
+            driver_loaded: AtomicBool::new(false),
+            tunnel: AtomicU32::new(0),
+            clock_error: AtomicI64::new(0),
+            dns_work: std::sync::Mutex::default(),
+            shutting_down: AtomicBool::new(false),
             game_override: std::sync::Mutex::new(None),
             bin_cache: std::sync::Mutex::new(BinCache::default()),
-            last_child_pids: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -423,7 +443,35 @@ impl Engine {
         self.strategies.strategies.iter().find(|s| s.id == id)
     }
 
-    /// Lowest invasiveness, then best rank TLS strategy — used before the first scan.
+    /// Strategies to try first in this country when nothing is known about the network.
+    fn country_favourites(&self, country: &str) -> &'static [&'static str] {
+        if country == "RU" {
+            RU_PREFERRED
+        } else {
+            &[]
+        }
+    }
+
+    fn guesses(&self, p: &PersistedState) -> Guesses {
+        let mut by_group = BTreeMap::new();
+        let opened = p.profile().into_iter().flat_map(|rec| &rec.results);
+        for (id, res) in opened.filter(|(_, r)| r.state == ServiceState::Ok) {
+            if let (Some(svc), Some(s)) = (self.service(id), &res.strategy_id) {
+                if svc.infra_group != "standalone" && self.strategy(s).is_some() {
+                    by_group.entry(svc.infra_group.clone()).or_insert_with(|| s.clone());
+                }
+            }
+        }
+        let general = p
+            .known_strategies()
+            .into_iter()
+            .chain(self.country_favourites(&p.country()).iter().map(|s| s.to_string()))
+            .find(|s| self.strategy(s).is_some())
+            .unwrap_or_else(|| self.default_tls_strategy().id.clone());
+        Guesses { by_group, general }
+    }
+
+    /// Lowest invasiveness, then best rank TLS strategy — used when there is nothing to go by.
     pub fn default_tls_strategy(&self) -> &StrategySpec {
         self.strategies
             .strategies
@@ -457,161 +505,51 @@ impl Engine {
 
     // ------------------------------------------------------------------ startup / shutdown
 
-    /// Called once when the service starts: crash recovery of DNS, binaries check,
-    /// network detection, then bring up whatever was on before.
+    /// Called once when the service starts: brings up whatever was on before.
     pub async fn startup(self: &Arc<Self>, store: &Arc<ServiceStateStore>) {
         if !self.live {
             return;
         }
         let _ = std::fs::create_dir_all(&self.paths.data_dir);
         let _ = std::fs::create_dir_all(self.paths.hostlists_dir());
-        if self.restore_dns_snapshot().await {
-            store
-                .log_redacted("warn", "Restored DNS left over from an unclean shutdown")
-                .await;
-        }
         // Leftover VPN configs contain secrets; they are regenerated when needed.
         let _ = std::fs::remove_file(self.paths.singbox_config_file());
         let _ = std::fs::remove_file(self.paths.singbox_probe_config_file());
-        let missing = tokio::task::spawn_blocking({
-            let me = Arc::clone(self);
-            move || me.missing_binaries()
-        })
-        .await
-        .unwrap_or_default();
-        {
-            let mut st = store.status.write().await;
-            st.missing_binaries = missing;
+        let me = Arc::clone(self);
+        // Reads about 80 MB, which takes several seconds right after Windows has started.
+        let look_around = tokio::task::spawn_blocking(move || {
+            let others = netcfg::dynamic_tcp_ports();
+            let free = others.first > PROBE_PORTS.last || others.last < PROBE_PORTS.first;
+            me.probe_ports_free.store(free, Ordering::SeqCst);
+            me.missing_binaries()
+        });
+        // The network is almost always the one of the last session: protect it at once, also
+        // when Wi-Fi is not up yet, and find out more afterwards. DNS left over from a crash is
+        // put right here too: kept if it is still wanted, restored if not.
+        self.reconcile(store).await;
+        let missing = look_around.await.unwrap_or_default();
+        if !missing.is_empty() {
+            store.status.write().await.missing_binaries = missing;
+            store.broadcast_status().await;
         }
-        if self.is_shutting_down() {
-            return;
-        }
-        self.refresh_network(store, true).await;
+        self.update_network(store, true).await;
         self.reconcile(store).await;
     }
 
     /// Stops children and restores DNS (service stop, uninstall, reset).
-    pub async fn shutdown(&self) {
+    pub async fn shutdown(self: &Arc<Self>) {
         if !self.live {
             return;
         }
         // Flag first: any reconcile waiting for the lock will see it and do nothing.
         self.shutting_down.store(true, Ordering::SeqCst);
         let mut rt = self.rt.lock().await;
-        if let Some(p) = rt.winws2.take() {
-            p.kill().await;
-        }
-        if let Some(p) = rt.singbox.take() {
-            p.kill().await;
-        }
-        rt.winws2_args.clear();
-        rt.singbox_config.clear();
+        rt.winws2.stop().await;
+        rt.singbox.stop().await;
         let _ = std::fs::remove_file(self.paths.singbox_config_file());
         let _ = std::fs::remove_file(self.paths.singbox_probe_config_file());
         // Restore while still holding the lock, so nothing can re-apply Safe DNS afterwards.
-        self.restore_dns_snapshot().await;
-        rt.dns_applied = false;
-    }
-
-    // ------------------------------------------------------------------ network detection
-
-    /// Detects adapters, network profile id, country and ISP. Returns `true` if the
-    /// network profile changed.
-    pub async fn refresh_network(self: &Arc<Self>, store: &Arc<ServiceStateStore>, force_isp: bool) -> bool {
-        if !self.live {
-            return false;
-        }
-        let adapters = tokio::task::spawn_blocking(netcfg::list_active_adapters)
-            .await
-            .ok()
-            .and_then(|r| r.ok())
-            .unwrap_or_default();
-        let offline = adapters.is_empty();
-        let (mac, ssid) = {
-            let a = adapters.clone();
-            tokio::task::spawn_blocking(move || netcfg::network_fingerprint(&a))
-                .await
-                .unwrap_or_default()
-        };
-        if let Ok(mut a) = self.adapters.lock() {
-            *a = adapters;
-        }
-        let _ = ssid; // SSID needs Location permission and flips; the gateway MAC is enough.
-        let mac_ok = !mac.is_empty() && !mac.trim_matches(|c| c == '0' || c == '-' || c == ':').is_empty();
-        let profile_id = if mac_ok {
-            reopen_core::profiles::compute_network_profile_id(&mac, "")
-        } else {
-            // ARP not populated yet (just woke up): keep the current profile instead of flipping.
-            let cur = store.persisted.read().await.current_profile.clone();
-            if cur.is_empty() { "unknown".to_string() } else { cur }
-        };
-
-        let changed = {
-            let p = store.persisted.read().await;
-            p.current_profile != profile_id
-        };
-        let need_isp = force_isp || changed || {
-            let p = store.persisted.read().await;
-            p.profile().map(|r| r.country_code.is_empty()).unwrap_or(true)
-        };
-
-        // With a full-tunnel VPN the lookup would return the VPN exit country.
-        let full_tunnel = {
-            let st = store.status.read().await;
-            st.vpn_on && st.settings.vpn_scope == reopen_ipc::VpnScope::All
-        };
-        let mut isp_info = None;
-        if need_isp && !offline && !full_tunnel {
-            let client = plain_client();
-            for ep in ISP_ENDPOINTS {
-                let info = detect_network_isp(&client, ep).await;
-                if info.detected_online && info.country_code.is_some() {
-                    isp_info = Some(info);
-                    break;
-                }
-            }
-        }
-        let locale = if isp_info.is_none() {
-            tokio::task::spawn_blocking(netcfg::system_locale)
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-
-        let is_new;
-        {
-            let mut p = store.persisted.write().await;
-            is_new = !p.profiles.contains_key(&profile_id);
-            p.current_profile = profile_id.clone();
-            let rec = p.profile_mut();
-            if let Some(info) = &isp_info {
-                rec.country_code = info.country_code.clone().unwrap_or_default();
-                rec.isp = info.isp.clone();
-                rec.asn = info.asn;
-            } else if rec.country_code.is_empty() {
-                rec.country_code = reopen_core::profiles::resolve_country(
-                    None,
-                    None,
-                    None,
-                    locale.as_deref(),
-                );
-            }
-        }
-        store
-            .rebuild_view(|st| {
-                st.offline = offline;
-                st.network.is_new_network = is_new && changed && !st.first_run;
-            })
-            .await;
-        store.persist().await;
-        if changed {
-            store
-                .log_redacted("info", "Network profile changed")
-                .await;
-        }
-        changed
+        self.restore_dns().await;
     }
 
     // ------------------------------------------------------------------ reconcile
@@ -630,166 +568,24 @@ impl Engine {
         if self.is_shutting_down() {
             return;
         }
-        let st = store.status.read().await.clone();
-
-        // ---------------- VPN (sing-box) first: winws2 needs the TUN index and server IPs.
-        let mut vpn_error: Option<String> = None;
-        let mut vpn_restarted = false;
-        // During a scan the TUN would carry the probes and falsify results: pause the VPN.
-        let want_vpn = st.vpn_on && st.vpn_configured && !st.scanning;
-        if want_vpn {
-            let cached = rt.vpn_ip_cache.clone();
-            match self.build_singbox_config(store, &st, cached).await {
-                Ok((cfg, server_ips, cache)) => {
-                    rt.vpn_ip_cache = Some(cache);
-                    let running = rt.singbox.as_mut().map(|p| p.is_running()).unwrap_or(false);
-                    if !running || rt.singbox_config != cfg {
-                        if let Some(p) = rt.singbox.take() {
-                            p.kill().await;
-                        }
-                        vpn_restarted = true;
-                        match self.start_singbox(&cfg).await {
-                            Ok((proc_, ifidx)) => {
-                                rt.singbox = Some(proc_);
-                                rt.singbox_config = cfg;
-                                rt.vpn_server_ips = server_ips;
-                                rt.wintun_ifidx = ifidx;
-                                rt.singbox_started = Some(Instant::now());
-                                store.log_redacted("info", "VPN started").await;
-                                let (e, s2) = (Arc::clone(self), Arc::clone(store));
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(Duration::from_secs(2)).await;
-                                    e.diagnose_vpn(&s2).await;
-                                });
-                            }
-                            Err(code) => {
-                                if let Some(d) = rt.singbox_backoff.record_crash() {
-                                    rt.singbox_retry_at = Some(Instant::now() + d);
-                                }
-                                vpn_error = Some(code);
-                            }
-                        }
-                    }
-                }
-                Err(code) => vpn_error = Some(code),
-            }
-        } else {
-            if let Some(p) = rt.singbox.take() {
-                p.kill().await;
-                store.log_redacted("info", "VPN stopped").await;
-            }
-            rt.singbox_config.clear();
-            rt.singbox_started = None;
-            rt.wintun_ifidx = None;
-            rt.vpn_server_ips.clear();
-            if !st.vpn_on {
-                rt.singbox_backoff.record_stable();
-                rt.singbox_retry_at = None;
-            }
-            let _ = std::fs::remove_file(self.paths.singbox_config_file());
-        }
-
-        // ---------------- Bypass (winws2)
-        let mut bypass_error: Option<String> = None;
-        let want_bypass = st.bypass_on && st.game_pause_active.is_none() && !st.scanning;
-        if want_bypass {
-            match self.build_winws2_args(&st, rt.wintun_ifidx, &rt.vpn_server_ips) {
-                Ok(Some(args)) => {
-                    let running = rt.winws2.as_mut().map(|p| p.is_running()).unwrap_or(false);
-                    if !running || rt.winws2_args != args {
-                        if let Some(p) = rt.winws2.take() {
-                            p.kill().await;
-                        }
-                        match self.start_winws2(&args, None, false).await {
-                            Ok(p) => {
-                                rt.winws2 = Some(p);
-                                rt.winws2_args = args;
-                                rt.winws2_started = Some(Instant::now());
-                                store.log_redacted("info", "Bypass engine started").await;
-                            }
-                            Err(code) => {
-                                // Retry later with backoff (AV holding a file, driver load hiccup).
-                                if let Some(d) = rt.winws2_backoff.record_crash() {
-                                    rt.winws2_retry_at = Some(Instant::now() + d);
-                                }
-                                bypass_error = Some(code);
-                            }
-                        }
-                    }
-                }
-                Ok(None) => {
-                    // Nothing to bypass (all services work directly or go through VPN).
-                    if let Some(p) = rt.winws2.take() {
-                        p.kill().await;
-                    }
-                    rt.winws2_args.clear();
-                }
-                Err(code) => bypass_error = Some(code),
-            }
-        } else {
-            if let Some(p) = rt.winws2.take() {
-                p.kill().await;
-                if st.game_pause_active.is_some() {
-                    tokio::task::spawn_blocking(netcfg::stop_windivert_driver).await.ok();
-                }
-                store.log_redacted("info", "Bypass engine stopped").await;
-            }
-            rt.winws2_args.clear();
-            rt.winws2_started = None;
-            if !st.bypass_on {
-                rt.winws2_backoff.record_stable();
-                rt.winws2_retry_at = None;
-            }
-        }
-
-        // ---------------- Safe DNS
-        let want_dns = st.bypass_on
-            && match st.settings.dns_mode {
-                DnsMode::Always => true,
-                DnsMode::Off => false,
-                DnsMode::Auto => self.dns_needed(store).await,
-            };
-        let dns_backoff = rt.dns_retry_at.map(|t| Instant::now() < t).unwrap_or(false);
-        if want_dns && !rt.dns_applied && !dns_backoff {
-            match self.apply_safe_dns().await {
-                Ok(()) => {
-                    rt.dns_applied = true;
-                    rt.dns_retry_at = None;
-                    store.log_redacted("info", "Safe DNS applied (IPv4 + IPv6)").await;
-                }
-                Err(e) => {
-                    // Roll back whatever was changed and try again later, not on every click.
-                    self.restore_dns_snapshot().await;
-                    rt.dns_retry_at = Some(Instant::now() + Duration::from_secs(300));
-                    store
-                        .log_redacted("error", &format!("Safe DNS failed: {e}"))
-                        .await;
-                    if bypass_error.is_none() {
-                        bypass_error = Some("dns_failed".into());
-                    }
-                }
-            }
-        } else if want_dns && !rt.dns_applied && dns_backoff {
-            if bypass_error.is_none() {
-                bypass_error = Some("dns_failed".into());
-            }
-        } else if !want_dns && rt.dns_applied {
-            rt.dns_retry_at = None;
-            self.restore_dns_snapshot().await;
-            rt.dns_applied = false;
-            store.log_redacted("info", "DNS restored").await;
-        }
+        let (st, guesses) = {
+            let p = store.persisted.read().await;
+            let guesses = self.guesses(&p);
+            let st = store.status.read().await.clone();
+            (st, guesses)
+        };
+        let vpn_restarted = self.sync_vpn(store, &mut rt, &st).await;
+        self.sync_bypass(store, &mut rt, &st, &guesses).await;
+        let dns_error = self.sync_dns(store, &mut rt, &st).await;
+        let bypass_error = if st.bypass_on { rt.winws2.error.clone().or(dns_error) } else { None };
+        let vpn_error = if st.vpn_on { rt.singbox.error.clone() } else { None };
         drop(rt);
 
         let changed = {
             let mut s = store.status.write().await;
             // Connectivity verdicts from diagnose_vpn survive while the same VPN keeps running.
             let vpn_error = match (&vpn_error, s.vpn_error.as_deref()) {
-                (None, Some(c))
-                    if want_vpn && !vpn_restarted && (c == "protocol_blocked" || c == "server_unreachable") =>
-                {
-                    Some(c.to_string())
-                }
+                (None, Some(c)) if st.vpn_on && !vpn_restarted && VPN_VERDICTS.contains(&c) => Some(c.to_string()),
                 _ => vpn_error,
             };
             let changed = s.bypass_error != bypass_error || s.vpn_error != vpn_error;
@@ -799,6 +595,226 @@ impl Engine {
         };
         if changed {
             store.broadcast_status().await;
+        }
+    }
+
+    /// VPN first: the bypass needs the TUN index and the server addresses.
+    /// Returns `true` if sing-box was (re)started.
+    async fn sync_vpn(self: &Arc<Self>, store: &Arc<ServiceStateStore>, rt: &mut Runtime, st: &SystemStatus) -> bool {
+        if !st.vpn_on || !st.vpn_configured {
+            if rt.singbox.stop().await {
+                store.log_redacted("info", "VPN stopped").await;
+            }
+            rt.singbox.reset();
+            self.tunnel.store(0, Ordering::SeqCst);
+            rt.vpn_server_ips.clear();
+            let _ = std::fs::remove_file(self.paths.singbox_config_file());
+            return false;
+        }
+        let (config, ips) = match self.build_singbox_config(store, st, rt.vpn_ips.take()).await {
+            Ok(built) => built,
+            Err(code) => {
+                rt.singbox.error = Some(code);
+                return false;
+            }
+        };
+        rt.vpn_server_ips = ips.ips.clone();
+        rt.vpn_ips = Some(ips);
+        if rt.singbox.is_running() && rt.singbox.config == config {
+            rt.singbox.error = None;
+            return false;
+        }
+        if rt.singbox.process.is_none() && !rt.singbox.may_start(&config) {
+            return false;
+        }
+        rt.singbox.stop().await;
+        self.tunnel.store(0, Ordering::SeqCst);
+        match self.start_singbox(&config).await {
+            Ok((process, ifidx)) => {
+                rt.singbox.started(process, config);
+                self.tunnel.store(ifidx, Ordering::SeqCst);
+                store.log_redacted("info", "VPN started").await;
+                let (e, s2) = (Arc::clone(self), Arc::clone(store));
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    e.diagnose_vpn(&s2).await;
+                });
+            }
+            Err(code) => {
+                rt.singbox.config = config;
+                rt.singbox.failed(&code, true);
+            }
+        }
+        true
+    }
+
+    async fn sync_bypass(&self, store: &Arc<ServiceStateStore>, rt: &mut Runtime, st: &SystemStatus, guesses: &Guesses) {
+        if !st.bypass_on || st.game_pause_active.is_some() {
+            if rt.winws2.stop().await {
+                store.log_redacted("info", "Bypass engine stopped").await;
+            }
+            // Anti-cheats object to the driver itself, also when nothing uses it.
+            if st.game_pause_active.is_some() && self.driver_loaded.swap(false, Ordering::SeqCst) {
+                tokio::task::spawn_blocking(netcfg::stop_windivert_driver).await.ok();
+            }
+            rt.winws2.reset();
+            return;
+        }
+        let limits = CaptureLimits {
+            tun_ifidx: self.tun_ifidx(),
+            probe_ports: (self.probe_ports_free.load(Ordering::SeqCst) || self.scan_lock.try_lock().is_err())
+                .then_some(PROBE_PORTS),
+        };
+        let args = match self.build_winws2_args(st, guesses, limits, &rt.vpn_server_ips) {
+            Ok(Some(args)) => args,
+            Ok(None) => {
+                // Nothing to bypass (all services work directly or go through VPN).
+                rt.winws2.stop().await;
+                rt.winws2.reset();
+                return;
+            }
+            Err(code) => {
+                rt.winws2.error = Some(code);
+                return;
+            }
+        };
+        let config = args.join("\n");
+        if rt.winws2.is_running() && rt.winws2.config == config {
+            rt.winws2.error = None;
+            return;
+        }
+        if rt.winws2.process.is_none() && !rt.winws2.may_start(&config) {
+            return;
+        }
+        rt.winws2.stop().await;
+        match self.start_winws2(&args, Duration::from_millis(2500)).await {
+            Ok(process) => {
+                rt.winws2.started(process, config);
+                store.log_redacted("info", "Bypass engine started").await;
+            }
+            // Antivirus holding a file, driver load hiccup: tried again later.
+            Err(code) => {
+                rt.winws2.config = config;
+                rt.winws2.failed(&code, true);
+            }
+        }
+    }
+
+    fn tun_ifidx(&self) -> Option<u32> {
+        Some(self.tunnel.load(Ordering::SeqCst)).filter(|i| *i != 0)
+    }
+
+    /// Safe DNS as wanted, on the adapters connected now. Returns the error to show.
+    async fn sync_dns(self: &Arc<Self>, store: &Arc<ServiceStateStore>, rt: &mut Runtime, st: &SystemStatus) -> Option<String> {
+        let want = st.bypass_on
+            && match st.settings.dns_mode {
+                DnsMode::Always => true,
+                DnsMode::Off => false,
+                DnsMode::Auto => self.dns_needed(store).await,
+            };
+        let path = self.paths.dns_snapshot_file();
+        let applied = safe_dns::is_applied(&path);
+        let paused = rt.dns_retry_at.is_some_and(|t| Instant::now() < t);
+        if !want {
+            if !applied {
+                rt.dns_retry_at = None;
+            } else if !paused {
+                let left = self.restore_dns().await;
+                rt.dns_retry_at = (left > 0).then(|| Instant::now() + DNS_RETRY);
+                store.log_redacted("info", "DNS restored").await;
+            }
+            rt.dns_failed = false;
+            return None;
+        }
+        if paused {
+            return rt.dns_failed.then(|| "dns_failed".into());
+        }
+        rt.dns_failed = false;
+        let connected = tokio::task::spawn_blocking(adapters::list_active_adapters).await.ok()?.ok()?;
+        let complete = connected.is_empty() || !safe_dns::needs_apply(&path, &connected);
+        if complete && (!applied || rt.dns_checked.is_some_and(|t| t.elapsed() < DNS_CHECK_EVERY)) {
+            return None;
+        }
+        let doh = self.http_client();
+        let doh = (adapters::windows_build() >= 22_000).then_some(&doh);
+        let usable = safe_dns::usable_servers(doh).await;
+        rt.dns_checked = Some(Instant::now());
+        rt.dns_silent = if usable.is_some() { 0 } else { rt.dns_silent.saturating_add(1) };
+        if complete {
+            // The network changed (a hotel with a login page) or began to filter them: with
+            // servers that do not answer nothing works at all, so go back to the user's own.
+            if rt.dns_silent >= 2 {
+                self.restore_dns().await;
+                rt.dns_silent = 0;
+                store.log_redacted("warn", "Safe DNS does not answer here: DNS restored").await;
+            }
+            return None;
+        }
+        let failure = match usable {
+            // Servers that do not answer here would cut the user off from everything.
+            Some(servers) => {
+                let me = Arc::clone(self);
+                let task = tokio::task::spawn_blocking(move || {
+                    let _turn = me.dns_turn();
+                    if me.is_shutting_down() {
+                        return Err("the service is stopping".into());
+                    }
+                    safe_dns::apply(&path, &connected, &servers, &SystemDnsRunner)
+                });
+                match task.await.unwrap_or_else(|e| Err(e.to_string())) {
+                    Ok(applied) if self.system_dns_answers().await => {
+                        rt.dns_retry_at = (applied.failed > 0).then(|| Instant::now() + DNS_RETRY);
+                        store.log_redacted("info", "Safe DNS applied (IPv4 + IPv6)").await;
+                        return None;
+                    }
+                    Ok(_) => "names are not resolved with it".to_string(),
+                    Err(e) => e,
+                }
+            }
+            // No internet at all is not a problem of Safe DNS; it will be tried again soon.
+            None if !self.isp_dns_answers().await => return None,
+            None => "the servers do not answer on this network".to_string(),
+        };
+        // Roll back whatever was changed and try again later, not on every click.
+        self.restore_dns().await;
+        rt.dns_failed = true;
+        rt.dns_retry_at = Some(Instant::now() + DNS_RETRY);
+        store.log_redacted("error", &format!("Safe DNS failed: {failure}")).await;
+        Some("dns_failed".into())
+    }
+
+    /// Gives the user's own DNS settings back; returns how many adapters could not be restored.
+    async fn restore_dns(self: &Arc<Self>) -> usize {
+        let me = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let _turn = me.dns_turn();
+            safe_dns::restore(&me.paths.dns_snapshot_file(), &SystemDnsRunner).failed
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// Changes of DNS settings take turns. A task that starts one can be stopped, the change
+    /// itself goes on, and the next one must not get in its way.
+    fn dns_turn(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.dns_work.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// Can programs resolve names now?
+    async fn system_dns_answers(&self) -> bool {
+        for host in ["dns.google:443", "one.one.one.one:443", "www.microsoft.com:443"] {
+            let lookup = tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host(host));
+            if lookup.await.is_ok_and(|found| found.is_ok_and(|mut ips| ips.next().is_some())) {
+                return true;
+            }
+        }
+        false
+    }
+
+    async fn isp_dns_answers(&self) -> bool {
+        match self.isp_resolvers().first() {
+            Some(server) => safe_dns::resolver_works(*server).await,
+            None => false,
         }
     }
 
@@ -815,7 +831,8 @@ impl Engine {
     fn build_winws2_args(
         &self,
         st: &SystemStatus,
-        wintun_ifidx: Option<u32>,
+        guesses: &Guesses,
+        limits: CaptureLimits,
         vpn_ips: &[IpAddr],
     ) -> Result<Option<Vec<String>>, String> {
         if self.winws2_missing() {
@@ -824,8 +841,8 @@ impl Engine {
         if !self.ensure_tls_rnd_preset() {
             return Err("integrity_failed".into());
         }
-        let default_id = self.default_tls_strategy().id.clone();
-        let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let known = |id: &Option<String>| id.clone().filter(|id| self.strategy(id).is_some());
+        let mut entries: Vec<BypassEntry> = Vec::new();
         let mut vpn_domains: Vec<String> = Vec::new();
 
         for svc in st.services.values() {
@@ -848,12 +865,16 @@ impl Engine {
             if !include {
                 continue;
             }
-            let sid = svc
-                .strategy_id
-                .clone()
-                .filter(|id| self.strategy(id).is_some())
-                .unwrap_or_else(|| default_id.clone());
-            groups.entry(sid).or_default().extend(cat.domains.iter().cloned());
+            let strategy_id = known(&svc.strategy_id).unwrap_or_else(|| guesses.for_service(cat).to_string());
+            // Services share CDN domains. The strategy that is proven for a service wins, above
+            // all on the hosts it was proven with.
+            let sure = 2 * u32::from(svc.state == ServiceState::Ok) + u32::from(svc.pinned);
+            let hosts: Vec<String> = cat.test_endpoints.iter().filter_map(|u| scan::host_of(u)).collect();
+            let covers_a_test = |d: &str| hosts.iter().any(|h| h == d || h.ends_with(&format!(".{d}")));
+            entries.push(BypassEntry {
+                strategy_id,
+                domains: cat.domains.iter().map(|d| (d.clone(), sure + 4 * u32::from(covers_a_test(d)))).collect(),
+            });
         }
         for cd in &st.custom_domains {
             if !cd.enabled {
@@ -868,12 +889,11 @@ impl Engine {
             {
                 continue;
             }
-            let sid = cd
-                .strategy_id
-                .clone()
-                .filter(|id| self.strategy(id).is_some())
-                .unwrap_or_else(|| default_id.clone());
-            groups.entry(sid).or_default().push(cd.domain.clone());
+            // What the user typed in is more specific than any list of ours.
+            entries.push(BypassEntry {
+                strategy_id: known(&cd.strategy_id).unwrap_or_else(|| guesses.general.clone()),
+                domains: vec![(cd.domain.clone(), 10)],
+            });
         }
         // Voice and video calls go over UDP (Discord RTC, WebRTC/STUN in messengers): they need
         // their own payload-based profiles, not hostlists (Section 5.6).
@@ -899,14 +919,14 @@ impl Engine {
                 want_discord_voice = true;
             }
         }
-        if groups.is_empty() && !want_stun {
+        if entries.is_empty() && !want_stun {
             return Ok(None);
         }
 
         let hl_dir = self.paths.hostlists_dir();
         let _ = std::fs::create_dir_all(&hl_dir);
         let mut profiles = Vec::new();
-        for (idx, (sid, domains)) in groups.iter().enumerate() {
+        for (idx, (sid, domains)) in plan_profiles(&entries).iter().enumerate() {
             let (clean, _) = enforce_mutual_domain_exclusion(domains, &vpn_domains);
             if clean.is_empty() {
                 continue;
@@ -950,25 +970,41 @@ impl Engine {
             &hl_dir,
             &profiles,
             vpn_ips,
-            wintun_ifidx,
+            limits,
         )
         .map(Some)
         .map_err(|_| "allowlist_rejected".to_string())
     }
 
-    async fn start_winws2(
-        &self,
-        args: &[String],
-        ready_wait: Option<Duration>,
-        is_worker: bool,
-    ) -> Result<ManagedProcess, String> {
-        let bad = self.winws2_bad_files();
-        if !bad.is_empty() {
+    /// Starts winws2 and waits until it catches packets. What can be put right at once is: a
+    /// driver entry left by a deleted program, and a start that failed for no reason (that
+    /// happens now and then when several start at the same moment).
+    async fn start_winws2(&self, args: &[String], patience: Duration) -> Result<ManagedProcess, String> {
+        let first = self.spawn_winws2(args, patience).await;
+        let again = match first.as_ref().err().map(String::as_str) {
+            Some("driver_failed") => {
+                tokio::task::spawn_blocking(netcfg::remove_dead_windivert_entry).await.unwrap_or(false)
+            }
+            Some("winws2_exited") => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                true
+            }
+            _ => false,
+        };
+        if again {
+            self.spawn_winws2(args, patience).await
+        } else {
+            first
+        }
+    }
+
+    async fn spawn_winws2(&self, args: &[String], patience: Duration) -> Result<ManagedProcess, String> {
+        if !self.winws2_bad_files().is_empty() {
             return Err("integrity_failed".into());
         }
-        let exe = self.paths.winws2_exe();
+        self.driver_loaded.store(true, Ordering::SeqCst);
         let mut p = ManagedProcess::spawn(
-            &exe,
+            &self.paths.winws2_exe(),
             args,
             &self.paths.winws2_dir(),
             #[cfg(windows)]
@@ -976,39 +1012,20 @@ impl Engine {
             Some(WINWS2_READY_MARKER),
         )
         .map_err(|_| "spawn_failed".to_string())?;
-        if is_worker {
-            if let Ok(mut w) = self.worker_pids.lock() {
-                w.insert(p.pid);
-            }
+        if p.wait_ready(patience).await {
+            return Ok(p);
         }
-        if !p.wait_ready(ready_wait.unwrap_or(Duration::from_millis(2500))).await {
-            // Give the output readers a moment to collect the last lines before classifying.
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let tail = p.tail().join(" | ");
-            tracing::warn!("winws2 exited during start: {tail}");
-            let pid = p.pid;
-            p.kill().await;
-            self.forget_worker(pid);
-            let lower = tail.to_ascii_lowercase();
-            return Err(if lower.contains("windivert") || lower.contains("secure boot") {
-                "driver_failed".into()
-            } else {
-                "winws2_exited".into()
-            });
-        }
-        Ok(p)
-    }
-
-    fn forget_worker(&self, pid: u32) {
-        if let Ok(mut w) = self.worker_pids.lock() {
-            w.remove(&pid);
-        }
-    }
-
-    async fn kill_worker(&self, p: ManagedProcess) {
-        let pid = p.pid;
+        // Give the output readers a moment to collect the last lines before classifying.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let tail = p.tail().join(" | ");
+        tracing::warn!("winws2 exited during start with {:?}: {tail}", p.exit_code());
         p.kill().await;
-        self.forget_worker(pid);
+        let lower = tail.to_ascii_lowercase();
+        Err(if lower.contains("windivert") || lower.contains("secure boot") {
+            "driver_failed".into()
+        } else {
+            "winws2_exited".into()
+        })
     }
 
     // ------------------------------------------------------------------ VPN
@@ -1017,8 +1034,8 @@ impl Engine {
         &self,
         store: &Arc<ServiceStateStore>,
         st: &SystemStatus,
-        ip_cache: Option<(u64, Vec<IpAddr>)>,
-    ) -> Result<(String, Vec<IpAddr>, (u64, Vec<IpAddr>)), String> {
+        cached: Option<VpnIps>,
+    ) -> Result<(String, VpnIps), String> {
         if !self.paths.singbox_exe().exists() {
             return Err("binary_missing".into());
         }
@@ -1090,43 +1107,41 @@ impl Engine {
             }
             h.finish()
         };
-        let ips = match ip_cache {
-            Some((k, ips)) if k == key => ips,
-            _ => {
-                // Resolve all server hostnames in parallel (bounded), with a short timeout each.
-                let mut set = tokio::task::JoinSet::new();
-                let mut ips = Vec::new();
-                for srv in vault.servers.iter().take(64) {
-                    let host = srv.host.trim_matches(|c| c == '[' || c == ']').to_string();
-                    if let Ok(ip) = host.parse::<IpAddr>() {
-                        ips.push(ip);
-                        continue;
-                    }
-                    let port = srv.port;
-                    set.spawn(async move {
-                        tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((host.as_str(), port)))
-                            .await
-                            .ok()
-                            .and_then(|r| r.ok())
-                            .map(|a| a.map(|x| x.ip()).collect::<Vec<_>>())
-                            .unwrap_or_default()
-                    });
-                }
-                while let Some(r) = set.join_next().await {
-                    if let Ok(v) = r {
-                        ips.extend(v);
-                    }
-                }
-                ips.sort();
-                ips.dedup();
-                ips.truncate(64);
-                ips
+        let old = cached.filter(|c| c.key == key);
+        if let Some(fresh) = old.as_ref().filter(|c| c.at.elapsed() < VPN_IPS_FRESH) {
+            return Ok((text, fresh.clone()));
+        }
+        // Resolve all server hostnames in parallel (bounded), with a short timeout each.
+        let mut set = tokio::task::JoinSet::new();
+        let mut ips = Vec::new();
+        for srv in vault.servers.iter().take(64) {
+            let host = srv.host.trim_matches(|c| c == '[' || c == ']').to_string();
+            if let Ok(ip) = host.parse::<IpAddr>() {
+                ips.push(ip);
+                continue;
             }
-        };
-        Ok((text, ips.clone(), (key, ips)))
+            let port = srv.port;
+            set.spawn(async move {
+                tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((host.as_str(), port)))
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .map(|a| a.map(|x| x.ip()).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            });
+        }
+        while let Some(r) = set.join_next().await {
+            ips.extend(r.unwrap_or_default());
+        }
+        // Names with changing addresses: the ones in use must not drop out of the list.
+        ips.extend(old.into_iter().flat_map(|c| c.ips));
+        ips.sort();
+        ips.dedup();
+        ips.truncate(64);
+        Ok((text, VpnIps { key, at: Instant::now(), ips }))
     }
 
-    async fn start_singbox(&self, config: &str) -> Result<(ManagedProcess, Option<u32>), String> {
+    async fn start_singbox(&self, config: &str) -> Result<(ManagedProcess, u32), String> {
         if !self.singbox_ok() {
             return Err("integrity_failed".into());
         }
@@ -1152,27 +1167,30 @@ impl Engine {
             None,
         )
         .map_err(|_| "spawn_failed".to_string())?;
-        // Ready = the TUN adapter exists (Win32 lookup, no PowerShell); fail if the process dies.
+        // Ready = the TUN adapter exists. The first time Windows installs a driver for it.
         let mut ifidx = None;
-        for _ in 0..40 {
+        for _ in 0..100 {
             if !p.is_running() {
                 break;
             }
-            if let Some(i) = netcfg::interface_index_fast(TUN_INTERFACE_NAME) {
-                ifidx = Some(i);
+            ifidx = adapters::interface_index(TUN_INTERFACE_NAME);
+            if ifidx.is_some() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
-        if !p.is_running() {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            let tail = p.tail().join(" | ");
-            tracing::warn!("sing-box exited during start: {}", reopen_core::redact::redact_secrets(&tail, &[]));
-            p.kill().await;
-            let _ = std::fs::remove_file(&cfg_path);
-            return Err("vpn_start_failed".into());
+        match ifidx {
+            Some(index) if p.is_running() => Ok((p, index)),
+            // Without the adapter nothing goes through the VPN: that must not look like "on".
+            _ => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let tail = p.tail().join(" | ");
+                tracing::warn!("sing-box did not start: {}", reopen_core::redact::redact_secrets(&tail, &[]));
+                p.kill().await;
+                let _ = std::fs::remove_file(&cfg_path);
+                Err("vpn_start_failed".into())
+            }
         }
-        Ok((p, ifidx))
     }
 
     /// Measures latency of every server with a short-lived sing-box that exposes a
@@ -1181,6 +1199,7 @@ impl Engine {
         if !self.live || !self.paths.singbox_exe().exists() {
             return None;
         }
+        let _one_at_a_time = self.ping_lock.lock().await;
         let vault = store.load_vpn_vault().await?;
         if vault.servers.is_empty() {
             return None;
@@ -1215,9 +1234,6 @@ impl Engine {
             let _ = std::fs::remove_file(&path);
             return None;
         };
-        if let Ok(mut w) = self.worker_pids.lock() {
-            w.insert(p.pid);
-        }
         // Ready when the local SOCKS port accepts connections.
         let mut ready = false;
         for _ in 0..30 {
@@ -1231,42 +1247,31 @@ impl Engine {
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
         if !ready {
-            let pid = p.pid;
             p.kill().await;
-            self.forget_worker(pid);
             let _ = std::fs::remove_file(&path);
             return None;
         }
         let mut pings: BTreeMap<String, Option<u32>> = BTreeMap::new();
+        let mut measuring = tokio::task::JoinSet::new();
         for srv in &vault.servers {
-            let proxy = reqwest::Proxy::all(format!(
-                "socks5h://{}:{}@127.0.0.1:{port}",
-                srv.id,
-                reopen_core::singbox::PROBE_SOCKS_PASSWORD
-            ));
-            let Ok(proxy) = proxy else { continue };
-            let client = reqwest::Client::builder()
-                .proxy(proxy)
-                .timeout(Duration::from_secs(5))
-                .build();
-            let Ok(client) = client else { continue };
-            // First request warms the connection up, the second is measured.
-            let _ = client.get("https://www.gstatic.com/generate_204").send().await;
-            let started = Instant::now();
-            let ok = client
-                .get("https://www.gstatic.com/generate_204")
-                .send()
-                .await
-                .map(|r| r.status().as_u16() < 500)
-                .unwrap_or(false);
-            pings.insert(
-                srv.id.clone(),
-                ok.then(|| started.elapsed().as_millis() as u32),
-            );
+            // A few at a time: more would measure how busy the line is.
+            if measuring.len() >= 8 {
+                if let Some(Ok((id, ping))) = measuring.join_next().await {
+                    pings.insert(id, ping);
+                }
+            }
+            let id = srv.id.clone();
+            measuring.spawn(async move {
+                let ping = measure_ping(&id, port).await;
+                (id, ping)
+            });
         }
-        let pid = p.pid;
+        while let Some(done) = measuring.join_next().await {
+            if let Ok((id, ping)) = done {
+                pings.insert(id, ping);
+            }
+        }
         p.kill().await;
-        self.forget_worker(pid);
         let _ = std::fs::remove_file(&path);
         {
             let mut st = store.status.write().await;
@@ -1285,14 +1290,14 @@ impl Engine {
         Some(pings)
     }
 
-    /// TCP connect bound to the physical adapter's IPv4 so it does not go through our own TUN
-    /// (strong host model: the source address selects the interface).
+    /// Origin of a connection that goes past our own TUN (strong host model: the source address
+    /// selects the interface). An ordinary one while the VPN is off.
+    fn outside_origin(&self) -> Origin {
+        let address = || self.adapters.lock().ok()?.iter().find_map(|a| a.ip4);
+        Origin { lane: None, local_ip: self.tun_ifidx().and_then(|_| address()) }
+    }
+
     async fn tcp_reachable_outside_tunnel(&self, host: &str, port: u16) -> bool {
-        let local = self
-            .adapters
-            .lock()
-            .ok()
-            .and_then(|a| a.iter().find_map(|x| x.ip4.parse::<std::net::Ipv4Addr>().ok()));
         let targets: Vec<SocketAddr> = match host.parse::<IpAddr>() {
             Ok(ip) => vec![SocketAddr::new(ip, port)],
             Err(_) => tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((host, port)))
@@ -1302,18 +1307,39 @@ impl Engine {
                 .map(|it| it.filter(|a| a.is_ipv4()).take(2).collect())
                 .unwrap_or_default(),
         };
+        let origin = self.outside_origin();
         for target in targets {
-            let Ok(sock) = tokio::net::TcpSocket::new_v4() else { continue };
-            if let Some(l) = local {
-                if sock.bind(SocketAddr::new(IpAddr::V4(l), 0)).is_err() {
-                    continue;
-                }
-            }
-            if let Ok(Ok(_)) = tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(target)).await {
+            let by = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+            if crate::webprobe::connect(&origin, target, by).await.is_ok() {
                 return true;
             }
         }
         false
+    }
+
+    /// Client for DNS over HTTPS and lookups. While our VPN is on it goes past the tunnel: the
+    /// questions are about the provider's network, and they must work when the VPN does not.
+    fn http_client(&self) -> reqwest::Client {
+        let local_ip = self.outside_origin().local_ip;
+        let mut cached = match self.http.lock() {
+            Ok(c) => c,
+            Err(broken) => broken.into_inner(),
+        };
+        match &*cached {
+            Some((ip, client)) if *ip == local_ip => client.clone(),
+            _ => {
+                let client = reqwest::Client::builder()
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .timeout(REQUEST_TIMEOUT)
+                    .user_agent(BROWSER_UA)
+                    .local_address(local_ip.map(IpAddr::V4))
+                    .no_proxy()
+                    .build()
+                    .unwrap_or_default();
+                *cached = Some((local_ip, client.clone()));
+                client
+            }
+        }
     }
 
     /// After the VPN starts: if no server answers through the proxy, tell "server is down"
@@ -1324,6 +1350,8 @@ impl Engine {
         let any_ok = pings.values().any(|p| p.is_some());
         let code = if any_ok {
             None
+        } else if self.clock_is_wrong().await {
+            Some("clock_wrong".to_string())
         } else {
             let vault = store.load_vpn_vault().await.unwrap_or_default();
             let mut tcp_reachable = false;
@@ -1346,11 +1374,7 @@ impl Engine {
             if !st.vpn_on {
                 return;
             }
-            let keep_other = st
-                .vpn_error
-                .as_deref()
-                .map(|c| c != "protocol_blocked" && c != "server_unreachable")
-                .unwrap_or(false);
+            let keep_other = st.vpn_error.as_deref().is_some_and(|c| !VPN_VERDICTS.contains(&c));
             if keep_other {
                 false
             } else {
@@ -1367,117 +1391,12 @@ impl Engine {
         }
     }
 
-    // ------------------------------------------------------------------ DNS
-
-    /// Applies Safe DNS. The snapshot is written (marked applied) BEFORE any change, and an
-    /// existing applied snapshot is never overwritten, so the user's original DNS can't be lost
-    /// even if we crash or fail half-way. IPv6 / DoH-template failures are not fatal (adapters
-    /// with IPv6 unbound). On an IPv4 failure the caller rolls back with `restore_dns_snapshot`.
-    async fn apply_safe_dns(&self) -> Result<(), String> {
-        let adapters = tokio::task::spawn_blocking(netcfg::list_active_adapters)
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        if adapters.is_empty() {
-            return Err("no active adapters".into());
-        }
-        if let Ok(mut a) = self.adapters.lock() {
-            *a = adapters.clone();
-        }
-        let path = self.paths.dns_snapshot_file();
-        let snap = match load_snapshot(&path) {
-            Ok(Some(existing)) if existing.applied_safe_dns => {
-                // Keep the original; add adapters that appeared since (new Wi-Fi/cable).
-                let mut merged = existing;
-                let fresh = netcfg::snapshot_from_adapters(&adapters);
-                for a in fresh.adapters {
-                    if !merged.adapters.iter().any(|m| m.name == a.name) {
-                        merged.adapters.push(a);
-                    }
-                }
-                merged
-            }
-            _ => {
-                let mut snap = netcfg::snapshot_from_adapters(&adapters);
-                snap.applied_safe_dns = true;
-                snap
-            }
-        };
-        save_snapshot(&path, &snap).map_err(|e| e.to_string())?;
-        // Only touch adapters that are active now.
-        let mut active = snap.clone();
-        active.adapters.retain(|a| adapters.iter().any(|x| x.name == a.name));
-        let plan = plan_apply_safe_dns(&active, true);
-        tokio::task::spawn_blocking(move || {
-            let runner = SystemDnsRunner;
-            for cmd in &plan {
-                if let Err(e) = runner.run(cmd) {
-                    let non_fatal = cmd.args.iter().any(|a| a == "ipv6" || a == "encryption");
-                    if non_fatal {
-                        tracing::warn!("Safe DNS: non-fatal step failed: {e}");
-                        continue;
-                    }
-                    return Err(e.to_string());
-                }
-            }
-            Ok::<(), String>(())
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-
-    /// Restores the snapshot. Adapters whose restore failed stay in the snapshot so the next
-    /// start retries them; the file is removed only when everything was restored.
-    async fn restore_dns_snapshot(&self) -> bool {
-        let path = self.paths.dns_snapshot_file();
-        let Ok(Some(snap)) = load_snapshot(&path) else { return false };
-        if !snap.applied_safe_dns {
-            let _ = std::fs::remove_file(&path);
-            return false;
-        }
-        let snap_for_task = snap.clone();
-        let failed: Vec<String> = tokio::task::spawn_blocking(move || {
-            let runner = SystemDnsRunner;
-            let mut failed = Vec::new();
-            for adapter in &snap_for_task.adapters {
-                let one = reopen_core::dns::DnsSnapshot {
-                    captured_at: snap_for_task.captured_at,
-                    applied_safe_dns: true,
-                    adapters: vec![adapter.clone()],
-                };
-                let ok = plan_restore_dns(&one)
-                    .iter()
-                    .filter(|c| c.program != "ipconfig")
-                    .all(|c| runner.run(c).is_ok());
-                if !ok {
-                    failed.push(adapter.name.clone());
-                }
-            }
-            let _ = runner.run(&reopen_core::dns::SystemCommandSpec {
-                program: "ipconfig".into(),
-                args: vec!["/flushdns".into()],
-            });
-            failed
-        })
-        .await
-        .unwrap_or_default();
-        if failed.is_empty() {
-            let _ = std::fs::remove_file(&path);
-        } else {
-            let mut rest = snap;
-            rest.adapters.retain(|a| failed.contains(&a.name));
-            let _ = save_snapshot(&path, &rest);
-            tracing::warn!("DNS restore incomplete for {} adapter(s); will retry on next start", failed.len());
-        }
-        true
-    }
-
     /// ISP/router resolvers of the active adapters, excluding our own safe servers.
     fn isp_resolvers(&self) -> Vec<IpAddr> {
         let adapters = self.adapters.lock().map(|a| a.clone()).unwrap_or_default();
         let mut out: Vec<IpAddr> = Vec::new();
         // Prefer the pre-Safe-DNS snapshot when we changed the adapter.
-        if let Ok(Some(snap)) = load_snapshot(&self.paths.dns_snapshot_file()) {
+        if let Ok(Some(snap)) = reopen_core::dns::load_snapshot(&self.paths.dns_snapshot_file()) {
             for a in &snap.adapters {
                 if !a.ipv4_dhcp {
                     out.extend(a.ipv4_servers.iter().filter_map(|s| s.parse::<IpAddr>().ok()));
@@ -1485,795 +1404,14 @@ impl Engine {
             }
         }
         for a in &adapters {
-            let dhcp: Vec<IpAddr> = a
-                .v4dhcp
-                .split([',', ' '])
-                .filter_map(|s| s.trim().parse().ok())
-                .collect();
-            out.extend(dhcp);
+            out.extend(a.dhcp_v4.iter().copied());
             out.extend(a.isp_resolvers_v4());
         }
-        out.retain(|ip| !SAFE_DNS_IPV4.iter().any(|s| s.parse::<IpAddr>().ok() == Some(*ip)));
-        out.sort();
-        out.dedup();
+        out.retain(|ip| !adapters::is_safe_dns(&[ip.to_string()]));
+        // The order matters: the first adapter is the one in use.
+        let mut seen = BTreeSet::new();
+        out.retain(|ip| seen.insert(*ip));
         out
-    }
-
-    // ------------------------------------------------------------------ scanning
-
-    fn targets_for(&self, st: &SystemStatus, scope: ScanScope, service_id: Option<&str>) -> Vec<ScanTarget> {
-        let country = st
-            .settings
-            .country_override
-            .clone()
-            .unwrap_or_else(|| st.network.country_code.clone());
-        let mut out = Vec::new();
-        let mk = |svc: &CatalogService, route: ServiceRoute| ScanTarget {
-            id: svc.id.clone(),
-            is_custom: false,
-            // "standalone" is a marker, not a shared infrastructure (Section 6.3).
-            infra_group: if svc.infra_group == "standalone" || svc.infra_group.is_empty() {
-                format!("standalone:{}", svc.id)
-            } else {
-                svc.infra_group.clone()
-            },
-            endpoints: svc.test_endpoints.clone(),
-            vpn_route: route == ServiceRoute::Vpn || svc.is_vpn_only_for(&country),
-            throttle_kbps: svc.throttle_kbps,
-        };
-        match scope {
-            ScanScope::Single => {
-                if let Some(id) = service_id {
-                    if let Some(domain) = id.strip_prefix("domain:") {
-                        if let Some(cd) = st.custom_domains.iter().find(|d| d.domain == domain) {
-                            out.push(ScanTarget {
-                                id: cd.domain.clone(),
-                                is_custom: true,
-                                infra_group: format!("custom:{}", cd.domain),
-                                endpoints: vec![format!("https://{}/", cd.domain)],
-                                vpn_route: cd.route == ServiceRoute::Vpn,
-                                throttle_kbps: None,
-                            });
-                        }
-                    } else if let (Some(svc), Some(rs)) = (self.service(id), st.services.get(id)) {
-                        out.push(mk(svc, rs.route));
-                    }
-                }
-            }
-            ScanScope::Fast | ScanScope::Full => {
-                for rs in st.services.values() {
-                    let Some(svc) = self.service(&rs.id) else { continue };
-                    if !svc.regions.contains_key(&country) || !rs.enabled || rs.route == ServiceRoute::Direct {
-                        continue;
-                    }
-                    if scope == ScanScope::Fast && !rs.pinned {
-                        continue;
-                    }
-                    out.push(mk(svc, rs.route));
-                }
-                for cd in &st.custom_domains {
-                    if !cd.enabled || cd.route == ServiceRoute::Direct {
-                        continue;
-                    }
-                    out.push(ScanTarget {
-                        id: cd.domain.clone(),
-                        is_custom: true,
-                        infra_group: format!("custom:{}", cd.domain),
-                        endpoints: vec![format!("https://{}/", cd.domain)],
-                        vpn_route: cd.route == ServiceRoute::Vpn,
-                        throttle_kbps: None,
-                    });
-                }
-            }
-        }
-        // Pinned first (by pinRank), so the home screen fills in quickly.
-        out.sort_by_key(|t| {
-            let rank = self
-                .service(&t.id)
-                .and_then(|s| s.pin_rank_for(&country))
-                .unwrap_or(1000);
-            (rank, t.infra_group.clone(), t.id.clone())
-        });
-        out
-    }
-
-    async fn resolve_target(&self, client: &reqwest::Client, t: &ScanTarget) -> Resolved {
-        let mut by_host = BTreeMap::new();
-        let mut all = Vec::new();
-        let mut hosts: Vec<String> = t.endpoints.iter().filter_map(|u| host_of(u)).collect();
-        hosts.dedup();
-        for h in hosts {
-            let mut ips = resolve_doh(client, &h, DEFAULT_DOH_ENDPOINTS).await;
-            if ips.is_empty() {
-                if let Ok(Ok(addrs)) =
-                    tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((h.as_str(), 443))).await
-                {
-                    ips = addrs.map(|a| a.ip()).collect();
-                }
-            }
-            let v4: Vec<IpAddr> = ips.iter().copied().filter(|i| i.is_ipv4()).collect();
-            let pick: Vec<IpAddr> = if v4.is_empty() { ips.clone() } else { v4 };
-            let pick: Vec<IpAddr> = pick.into_iter().take(3).collect();
-            by_host.insert(h, pick);
-        }
-        // The worker's WinDivert filter must cover exactly the addresses the probes use.
-        let budget = (MAX_WORKER_IPS / by_host.len().max(1)).max(1);
-        for ips in by_host.values_mut() {
-            ips.truncate(budget);
-            all.extend(ips.iter().copied());
-        }
-        all.sort();
-        all.dedup();
-        all.truncate(MAX_WORKER_IPS);
-        Resolved { by_host, all }
-    }
-
-    async fn lock_ips(&self, ips: &[IpAddr]) -> IpGuard<'_> {
-        loop {
-            {
-                let mut set = self.ip_locks.lock().unwrap();
-                if ips.iter().all(|ip| !set.contains(ip)) {
-                    set.extend(ips.iter().copied());
-                    return IpGuard {
-                        engine: self,
-                        ips: ips.to_vec(),
-                    };
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(150)).await;
-        }
-    }
-
-    /// Downloads every endpoint once with the given TLS version. Returns per-endpoint results.
-    async fn probe_endpoints(&self, t: &ScanTarget, r: &Resolved, tls: TlsVer) -> Vec<HttpDownloadResult> {
-        let mut out = Vec::new();
-        for url in &t.endpoints {
-            let Some(host) = host_of(url) else { continue };
-            let ips = r.by_host.get(&host).cloned().unwrap_or_default();
-            let Some(client) = probe_client(&host, &ips, tls) else { continue };
-            let res = probe_http_download(&client, url, MIN_VERIFICATION_BYTES, REQUEST_TIMEOUT).await;
-            let ok = dl_ok(&res);
-            out.push(res);
-            if !ok {
-                break; // fail fast
-            }
-        }
-        out
-    }
-
-    /// Strategy passes if every endpoint works with a Chrome-like hello, a classic TLS 1.3 hello
-    /// and TLS 1.2, twice in a row (Sections 5.3 #7 and 5.4); a throttled service must also
-    /// reach its catalog speed threshold.
-    async fn verify_through_bypass(&self, t: &ScanTarget, r: &Resolved) -> Option<u32> {
-        let started = Instant::now();
-        for round in 0..2 {
-            let variants: &[TlsVer] = if round == 0 {
-                &[TlsVer::Chrome, TlsVer::V13, TlsVer::V12]
-            } else {
-                &[TlsVer::Chrome, TlsVer::V12]
-            };
-            for &tls in variants {
-                let res = self.probe_endpoints(t, r, tls).await;
-                if res.len() != t.endpoints.len() || !res.iter().all(dl_ok) {
-                    return None;
-                }
-                if tls == TlsVer::Chrome && is_throttled(t, &res) {
-                    return None;
-                }
-            }
-        }
-        Some(started.elapsed().as_millis() as u32 / 5)
-    }
-
-    /// One request to the first endpoint with a 4 s timeout.
-    async fn quick_check(&self, t: &ScanTarget, r: &Resolved) -> bool {
-        let Some(url) = t.endpoints.first() else { return false };
-        let Some(host) = host_of(url) else { return false };
-        let ips = r.by_host.get(&host).cloned().unwrap_or_default();
-        let Some(client) = probe_client(&host, &ips, TlsVer::Chrome) else { return false };
-        let res = probe_http_download(&client, url, 16 * 1024, Duration::from_secs(4)).await;
-        dl_ok(&res)
-    }
-
-    /// Does `ip` serve `host` with a valid certificate? Some(true) yes, Some(false) wrong cert
-    /// (stub / block page), None = inconclusive (timeout, reset).
-    async fn cert_matches(&self, host: &str, ip: IpAddr) -> Option<bool> {
-        let client = probe_client(host, &[ip], TlsVer::V13)?;
-        let url = format!("https://{host}/");
-        match tokio::time::timeout(Duration::from_secs(6), client.get(&url).send()).await {
-            Ok(Ok(_)) => Some(true),
-            Ok(Err(e)) => {
-                let mut text = e.to_string();
-                let mut src = std::error::Error::source(&e);
-                while let Some(x) = src {
-                    text.push_str(&x.to_string());
-                    src = x.source();
-                }
-                let t = text.to_ascii_lowercase();
-                (t.contains("certificate") || t.contains("unknownissuer") || t.contains("notvalidforname"))
-                    .then_some(false)
-            }
-            Err(_) => None,
-        }
-    }
-
-    /// Does the ISP/router resolver lie about `host`? (NXDOMAIN, empty, bogon, or an address
-    /// that does not serve the real site.)
-    async fn dns_check(&self, host: &str, doh_ips: &[IpAddr]) -> bool {
-        let resolvers = self.isp_resolvers();
-        let Some(resolver) = resolvers.first().copied() else { return false };
-        match dnsprobe::query_a(resolver, host, Duration::from_secs(2)).await {
-            Some(DnsAnswer::NxDomain) | Some(DnsAnswer::Empty) => !doh_ips.is_empty(),
-            Some(DnsAnswer::Addresses(addrs)) => {
-                if addrs.iter().all(dnsprobe::is_bogon) {
-                    return true;
-                }
-                let doh: BTreeSet<IpAddr> = doh_ips.iter().copied().collect();
-                if addrs.iter().any(|a| doh.contains(&IpAddr::V4(*a))) {
-                    return false;
-                }
-                // Different public IPs are normal for CDNs: check the ISP's answer really serves
-                // this site (valid certificate); a stub server that accepts TCP fails here.
-                match self.cert_matches(host, IpAddr::V4(addrs[0])).await {
-                    Some(ok) => !ok,
-                    None => {
-                        let isp_ok = probe_tcp(SocketAddr::new(IpAddr::V4(addrs[0]), 443), CONNECT_TIMEOUT)
-                            .await
-                            .is_ok();
-                        let real_ok = match doh_ips.first() {
-                            Some(ip) => probe_tcp(SocketAddr::new(*ip, 443), CONNECT_TIMEOUT).await.is_ok(),
-                            None => false,
-                        };
-                        !isp_ok && real_ok
-                    }
-                }
-            }
-            _ => false,
-        }
-    }
-
-    /// Scans one service. `None` = cancelled (the old result must be kept, not overwritten).
-    #[allow(clippy::too_many_arguments)]
-    async fn scan_one(
-        self: &Arc<Self>,
-        store: &Arc<ServiceStateStore>,
-        t: &ScanTarget,
-        depth: ScanDepth,
-        slot: u16,
-        preferred: Option<String>,
-        previous: Option<String>,
-        control_kbps: Option<u32>,
-        country_top: &[String],
-    ) -> Option<ScanResult> {
-        let cancelled = || store.scan_cancel.load(Ordering::SeqCst);
-        let client = plain_client();
-        let now = Utc::now;
-        let r = self.resolve_target(&client, t).await;
-        if r.all.is_empty() {
-            return Some(ScanResult {
-                state: ServiceState::Failed,
-                strategy_id: previous,
-                classification: Some(BlockClassification::Unknown),
-                dns_blocked: false,
-                checked_at: now(),
-            });
-        }
-        let _guard = self.lock_ips(&r.all).await;
-        if cancelled() {
-            return None;
-        }
-
-        // DNS: every endpoint host (poisoning of any of them breaks the service in a browser).
-        let mut dns_blocked = false;
-        for (host, ips) in &r.by_host {
-            if self.dns_check(host, ips).await {
-                dns_blocked = true;
-                break;
-            }
-        }
-
-        // TCP first (spec order): a DPI that punishes an IP after a blocked SNI must not turn
-        // "DPI" into "IP block".
-        let first_host = t.endpoints.first().and_then(|u| host_of(u)).unwrap_or_default();
-        let first_ips = r.by_host.get(&first_host).cloned().unwrap_or_default();
-        let mut tcp_ok = false;
-        for ip in first_ips.iter().take(2) {
-            if probe_tcp(SocketAddr::new(*ip, 443), CONNECT_TIMEOUT).await.is_ok() {
-                tcp_ok = true;
-                break;
-            }
-        }
-
-        // Without bypass.
-        let direct = self.probe_endpoints(t, &r, TlsVer::Chrome).await;
-        if cancelled() {
-            return None;
-        }
-        if direct.iter().any(is_geo_block) {
-            return Some(ScanResult {
-                state: ServiceState::GeoBlock,
-                strategy_id: None,
-                classification: Some(BlockClassification::GeoBlock),
-                dns_blocked,
-                checked_at: now(),
-            });
-        }
-        let direct_ok = direct.len() == t.endpoints.len() && direct.iter().all(dl_ok);
-        // Throttled only if a neutral control host is clearly faster (not a cable outage).
-        let throttled = direct_ok
-            && is_throttled(t, &direct)
-            && match (t.throttle_kbps, control_kbps) {
-                (Some(th), Some(ctrl)) => ctrl >= th.saturating_mul(2),
-                (Some(_), None) => true,
-                _ => false,
-            };
-        if direct_ok && !throttled {
-            return Some(ScanResult {
-                state: if dns_blocked { ServiceState::Ok } else { ServiceState::Direct },
-                strategy_id: None,
-                classification: Some(if dns_blocked {
-                    BlockClassification::Dns
-                } else {
-                    BlockClassification::Ok
-                }),
-                dns_blocked,
-                checked_at: now(),
-            });
-        }
-
-        let stalled = direct.iter().any(|d| d.stalled_after_initial_bytes);
-        let classification = if !tcp_ok {
-            BlockClassification::IpBlock
-        } else if throttled {
-            BlockClassification::Throttle
-        } else if stalled {
-            BlockClassification::Freeze
-        } else {
-            BlockClassification::DpiSni
-        };
-        if !tcp_ok || t.vpn_route {
-            return Some(ScanResult {
-                state: ServiceState::NeedVpn,
-                strategy_id: None,
-                classification: Some(classification),
-                dns_blocked,
-                checked_at: now(),
-            });
-        }
-
-        // Strategy search with an isolated winws2 worker limited to the probed IPs.
-        let budget = match depth {
-            ScanDepth::Fast => FAST_SCAN_BUDGET,
-            ScanDepth::Deep => DEEP_SCAN_BUDGET,
-        };
-        let deadline = Instant::now() + budget;
-        let pref = preferred.as_deref().or(previous.as_deref());
-        let candidates = rank_candidate_strategies(&self.strategies.strategies, "tls", pref, country_top, false);
-        let mut passing: Vec<(String, u8, u32)> = Vec::new();
-        let mut incomplete = false;
-        let mut start_failures = 0u32;
-        for strat in candidates {
-            if cancelled() {
-                return None;
-            }
-            if Instant::now() > deadline {
-                incomplete = true;
-                break;
-            }
-            if strat.init_preset.as_deref() == Some("randomize_default_tls") && !self.ensure_tls_rnd_preset() {
-                continue;
-            }
-            let args = match compile_scan_worker_args(
-                &self.paths.install_dir,
-                &self.paths.hostlists_dir(),
-                strat,
-                &r.all,
-                slot,
-            ) {
-                Ok(a) => a,
-                Err(e) => {
-                    store
-                        .log_redacted("warn", &format!("scan worker args rejected for {}: {e}", strat.id))
-                        .await;
-                    continue;
-                }
-            };
-            let worker = match self.start_winws2(&args, Some(Duration::from_millis(1500)), true).await {
-                Ok(w) => {
-                    start_failures = 0;
-                    w
-                }
-                Err(code) => {
-                    start_failures += 1;
-                    store
-                        .log_redacted("warn", &format!("scan worker failed to start: {code}"))
-                        .await;
-                    if code == "driver_failed" || code == "integrity_failed" || start_failures >= 3 {
-                        incomplete = true;
-                        break;
-                    }
-                    continue;
-                }
-            };
-            // Cheap gate first: one Chrome-like request with a short timeout. A filter that
-            // silently drops the hello would otherwise cost the full request timeout per variant.
-            let result = if self.quick_check(t, &r).await {
-                self.verify_through_bypass(t, &r).await
-            } else {
-                None
-            };
-            self.kill_worker(worker).await;
-            if let Some(lat) = result {
-                passing.push((strat.id.clone(), strat.invasiveness, lat));
-                if depth == ScanDepth::Fast || passing.len() >= 3 {
-                    break;
-                }
-            }
-        }
-        if cancelled() {
-            return None;
-        }
-        match pick_best_strategy(&passing, depth) {
-            Some(id) => Some(ScanResult {
-                state: ServiceState::Ok,
-                strategy_id: Some(id),
-                classification: Some(classification),
-                dns_blocked,
-                checked_at: now(),
-            }),
-            // Ran out of time / workers broke: not proof that only VPN helps — keep the
-            // previous strategy and say "doesn't open" instead of demoting to NeedVpn.
-            None if incomplete => Some(ScanResult {
-                state: ServiceState::Failed,
-                strategy_id: previous,
-                classification: Some(classification),
-                dns_blocked,
-                checked_at: now(),
-            }),
-            None => Some(ScanResult {
-                state: ServiceState::NeedVpn,
-                strategy_id: None,
-                classification: Some(classification),
-                dns_blocked,
-                checked_at: now(),
-            }),
-        }
-    }
-
-    /// Preflight (Section 5.2): internet at all / whitelist-only regime. Returns the download
-    /// speed of a neutral foreign host (to tell throttling from a general slowdown).
-    async fn preflight_network(&self) -> Result<Option<u32>, &'static str> {
-        let client = plain_client();
-        let control = probe_http_download(&client, CONTROL_URLS[0], MIN_VERIFICATION_BYTES, REQUEST_TIMEOUT).await;
-        if dl_ok(&control) {
-            return Ok(control.throughput_kbps);
-        }
-        for url in &CONTROL_URLS[1..] {
-            if let Ok(r) = client.get(*url).send().await {
-                if r.status().as_u16() < 500 {
-                    return Ok(None);
-                }
-            }
-        }
-        for url in RU_WHITELIST_URLS {
-            if let Ok(r) = client.get(*url).send().await {
-                if r.status().as_u16() < 500 {
-                    return Err("whitelist");
-                }
-            }
-        }
-        Err("offline")
-    }
-
-    /// Full scan orchestration. Runs in a background task spawned by the RPC handler.
-    pub async fn run_scan(
-        self: &Arc<Self>,
-        store: &Arc<ServiceStateStore>,
-        scope: ScanScope,
-        depth: ScanDepth,
-        service_id: Option<String>,
-    ) {
-        let started = Instant::now();
-        let st = store.status.read().await.clone();
-        let targets = self.targets_for(&st, scope, service_id.as_deref());
-        let total = targets.len();
-
-        let finish = |store: Arc<ServiceStateStore>| async move {
-            {
-                let mut s = store.status.write().await;
-                s.scanning = false;
-            }
-            store.broadcast_status().await;
-        };
-
-        if total == 0 {
-            let _ = store.events.send(ServiceEvent::ScanCompleted {
-                working_count: 0,
-                total_count: 0,
-                vpn_only_ids: vec![],
-                duration_seconds: 0,
-            });
-            finish(Arc::clone(store)).await;
-            self.reconcile(store).await;
-            return;
-        }
-
-        // Stop production bypass (and pause the VPN) while probing (scanning == true in status).
-        self.reconcile(store).await;
-        if self.refresh_network(store, false).await {
-            self.on_network_changed(store).await;
-        }
-        // Results belong to the network the scan started on, even if it changes meanwhile.
-        let profile_id = store.persisted.read().await.current_profile.clone();
-
-        let control_kbps = match self.preflight_network().await {
-            Ok(kbps) => {
-                let mut s = store.status.write().await;
-                s.offline = false;
-                s.whitelist_mode = false;
-                kbps
-            }
-            Err(kind) => {
-                {
-                    let mut s = store.status.write().await;
-                    s.offline = kind == "offline";
-                    s.whitelist_mode = kind == "whitelist";
-                }
-                store
-                    .log_redacted("warn", &format!("Scan aborted: {kind}"))
-                    .await;
-                let _ = store.events.send(ServiceEvent::Notification {
-                    code: if kind == "offline" { "scan_offline".into() } else { "scan_whitelist".into() },
-                    service_id: None,
-                });
-                finish(Arc::clone(store)).await;
-                self.reconcile(store).await;
-                return;
-            }
-        };
-
-        let country = st
-            .settings
-            .country_override
-            .clone()
-            .unwrap_or_else(|| st.network.country_code.clone());
-        let country_top: Arc<Vec<String>> = Arc::new(if country == "RU" {
-            RU_PREFERRED.iter().map(|s| s.to_string()).collect()
-        } else {
-            Vec::new()
-        });
-        let previous: BTreeMap<String, String> = {
-            let p = store.persisted.read().await;
-            p.profiles
-                .get(&profile_id)
-                .map(|r| {
-                    r.results
-                        .iter()
-                        .chain(r.custom_results.iter())
-                        .filter_map(|(k, v)| v.strategy_id.clone().map(|s| (k.clone(), s)))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-
-        let states: Arc<Mutex<BTreeMap<String, ServiceState>>> = Arc::new(Mutex::new(
-            targets.iter().map(|t| (t.id.clone(), ServiceState::Waiting)).collect(),
-        ));
-        let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let working = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let group_winner: Arc<Mutex<BTreeMap<String, String>>> = Arc::new(Mutex::new(BTreeMap::new()));
-        let results: Arc<Mutex<Vec<(ScanTarget, ScanResult)>>> = Arc::new(Mutex::new(Vec::new()));
-        let per_service_est: u32 = if depth == ScanDepth::Deep { 40 } else { 15 };
-
-        // Group by infra group: a group runs sequentially so its winner is tried first by
-        // the next member (Section 6.3); different groups run in parallel.
-        let mut groups: BTreeMap<String, Vec<ScanTarget>> = BTreeMap::new();
-        let mut order: Vec<String> = Vec::new();
-        for t in targets {
-            if !groups.contains_key(&t.infra_group) {
-                order.push(t.infra_group.clone());
-            }
-            groups.entry(t.infra_group.clone()).or_default().push(t);
-        }
-        let queue: Arc<Mutex<Vec<Vec<ScanTarget>>>> = Arc::new(Mutex::new(
-            order.into_iter().rev().filter_map(|g| groups.remove(&g)).collect(),
-        ));
-
-        let emit_progress = {
-            let store = Arc::clone(store);
-            let states = Arc::clone(&states);
-            let done = Arc::clone(&done);
-            let working = Arc::clone(&working);
-            move |current: Option<String>| {
-                let store = Arc::clone(&store);
-                let states = Arc::clone(&states);
-                let done = done.load(Ordering::SeqCst);
-                let working = working.load(Ordering::SeqCst);
-                async move {
-                    let snapshot = states.lock().await.clone();
-                    let remaining = (total - done.min(total)) as u32;
-                    let _ = store.events.send(ServiceEvent::ScanProgress {
-                        percent: ((done * 100) / total.max(1)).min(99) as u8,
-                        done,
-                        total,
-                        eta_seconds: remaining * per_service_est / SCAN_CONCURRENCY.min(total).max(1) as u32,
-                        current_service_id: current,
-                        found_working_count: working,
-                        service_states: snapshot,
-                    });
-                }
-            }
-        };
-        emit_progress(None).await;
-
-        let mut workers = tokio::task::JoinSet::new();
-        for slot in 0..SCAN_CONCURRENCY.min(total) as u16 {
-            let engine = Arc::clone(self);
-            let store = Arc::clone(store);
-            let queue = Arc::clone(&queue);
-            let states = Arc::clone(&states);
-            let done = Arc::clone(&done);
-            let working = Arc::clone(&working);
-            let group_winner = Arc::clone(&group_winner);
-            let results = Arc::clone(&results);
-            let previous = previous.clone();
-            let emit = emit_progress.clone();
-            let country_top = Arc::clone(&country_top);
-            workers.spawn(async move {
-                loop {
-                    let Some(group) = queue.lock().await.pop() else { break };
-                    for t in group {
-                        if store.scan_cancel.load(Ordering::SeqCst) || engine.is_shutting_down() {
-                            return;
-                        }
-                        states.lock().await.insert(t.id.clone(), ServiceState::Scanning);
-                        emit(Some(t.id.clone())).await;
-                        let preferred = group_winner.lock().await.get(&t.infra_group).cloned();
-                        let Some(res) = engine
-                            .scan_one(
-                                &store,
-                                &t,
-                                depth,
-                                slot,
-                                preferred,
-                                previous.get(&t.id).cloned(),
-                                control_kbps,
-                                &country_top,
-                            )
-                            .await
-                        else {
-                            return; // cancelled: keep the old result
-                        };
-                        if let Some(sid) = &res.strategy_id {
-                            if res.state == ServiceState::Ok {
-                                group_winner.lock().await.insert(t.infra_group.clone(), sid.clone());
-                            }
-                        }
-                        if matches!(res.state, ServiceState::Ok | ServiceState::Direct) {
-                            working.fetch_add(1, Ordering::SeqCst);
-                        }
-                        states.lock().await.insert(t.id.clone(), res.state);
-                        done.fetch_add(1, Ordering::SeqCst);
-                        results.lock().await.push((t.clone(), res));
-                        emit(None).await;
-                    }
-                }
-            });
-        }
-        while workers.join_next().await.is_some() {}
-
-        let cancelled = store.scan_cancel.load(Ordering::SeqCst);
-        let results = std::mem::take(&mut *results.lock().await);
-        {
-            let mut p = store.persisted.write().await;
-            let rec: &mut ProfileRecord = p.profiles.entry(profile_id.clone()).or_default();
-            for (t, r) in &results {
-                if t.is_custom {
-                    rec.custom_results.insert(t.id.clone(), r.clone());
-                } else {
-                    rec.results.insert(t.id.clone(), r.clone());
-                }
-            }
-            if !cancelled && !results.is_empty() {
-                rec.last_scan_at = Some(Utc::now());
-            }
-            p.first_run = false;
-        }
-        let vpn_only_ids: Vec<String> = results
-            .iter()
-            .filter(|(_, r)| matches!(r.state, ServiceState::NeedVpn | ServiceState::GeoBlock))
-            .map(|(t, _)| t.id.clone())
-            .collect();
-        let working_count = working.load(Ordering::SeqCst);
-        store
-            .rebuild_view(|s| {
-                s.scanning = false;
-                s.first_run = false;
-                s.network.is_new_network = false;
-            })
-            .await;
-        store.persist().await;
-        if !cancelled {
-            let final_states = states.lock().await.clone();
-            let _ = store.events.send(ServiceEvent::ScanProgress {
-                percent: 100,
-                done: total,
-                total,
-                eta_seconds: 0,
-                current_service_id: None,
-                found_working_count: working_count,
-                service_states: final_states,
-            });
-            let _ = store.events.send(ServiceEvent::ScanCompleted {
-                working_count,
-                total_count: total,
-                vpn_only_ids,
-                duration_seconds: started.elapsed().as_secs().max(1) as u32,
-            });
-        }
-        store.log_redacted(
-            "info",
-            &format!("Scan finished: {working_count}/{total} working{}", if cancelled { " (cancelled)" } else { "" }),
-        )
-        .await;
-        store.broadcast_status().await;
-        // Bring production bypass back with the new strategies, then verify it (Section 5.6).
-        self.reconcile(store).await;
-        if !cancelled {
-            self.verify_production(store, &results).await;
-        }
-    }
-
-    /// After building the combined config, re-check each bypassed service once through it.
-    async fn verify_production(self: &Arc<Self>, store: &Arc<ServiceStateStore>, results: &[(ScanTarget, ScanResult)]) {
-        let running = {
-            let mut rt = self.rt.lock().await;
-            rt.winws2.as_mut().map(|p| p.is_running()).unwrap_or(false)
-        };
-        if !running {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let client = plain_client();
-        let mut failed = Vec::new();
-        for (t, r) in results {
-            if r.strategy_id.is_none() {
-                continue;
-            }
-            let res = self.resolve_target(&client, t).await;
-            let mut ok = false;
-            for _ in 0..2 {
-                let probes = self.probe_endpoints(t, &res, TlsVer::Chrome).await;
-                if probes.len() == t.endpoints.len() && probes.iter().all(dl_ok) {
-                    ok = true;
-                    break;
-                }
-            }
-            if !ok {
-                failed.push(t.id.clone());
-            }
-        }
-        if failed.is_empty() {
-            return;
-        }
-        store
-            .log_redacted(
-                "warn",
-                &format!("{} service(s) failed with the combined config", failed.len()),
-            )
-            .await;
-        {
-            let mut p = store.persisted.write().await;
-            let rec = p.profile_mut();
-            for id in &failed {
-                if let Some(r) = rec.results.get_mut(id) {
-                    r.state = ServiceState::Failed;
-                }
-            }
-        }
-        store.rebuild_view(|_| {}).await;
-        store.persist().await;
-        store.broadcast_status().await;
     }
 
     // ------------------------------------------------------------------ background ticks
@@ -2283,173 +1421,42 @@ impl Engine {
         if !self.live {
             return;
         }
-        let mut need_reconcile = false;
-        let mut error: Option<(&'static str, String)> = None;
-        {
+        let mut crashed = Vec::new();
+        let restart_due = {
             // A long reconcile holds the lock; just check again on the next tick.
             let Ok(mut rt) = self.rt.try_lock() else { return };
             if self.is_shutting_down() {
                 return;
             }
-            // Crash counters reset only after a child stayed up for a while (Section 5.7).
-            if rt.winws2.is_some() && rt.winws2_started.map(|t| t.elapsed() >= STABLE_AFTER).unwrap_or(false) {
-                rt.winws2_backoff.record_stable();
-                rt.winws2_started = None;
-            }
-            if rt.singbox.is_some() && rt.singbox_started.map(|t| t.elapsed() >= STABLE_AFTER).unwrap_or(false) {
-                rt.singbox_backoff.record_stable();
-                rt.singbox_started = None;
-            }
-            let pids: Vec<u32> = rt.winws2.iter().chain(rt.singbox.iter()).map(|p| p.pid).collect();
-            if let Ok(mut last) = self.last_child_pids.lock() {
-                *last = pids;
-            }
-            if let Some(code) = rt.winws2.as_mut().and_then(|p| p.exit_code()) {
-                let tail = rt.winws2.as_ref().map(|p| p.tail().join(" | ")).unwrap_or_default();
-                rt.winws2 = None;
-                tracing::warn!("winws2 exited with {code}: {tail}");
-                match rt.winws2_backoff.record_crash() {
-                    Some(delay) => rt.winws2_retry_at = Some(Instant::now() + delay),
-                    None => error = Some(("bypass", "winws2_crashed".into())),
-                }
-            }
-            if rt.winws2.is_none() && rt.winws2_retry_at.map(|t| Instant::now() >= t).unwrap_or(false) {
-                rt.winws2_retry_at = None;
-                rt.winws2_args.clear();
-                need_reconcile = true;
-            }
-            if let Some(code) = rt.singbox.as_mut().and_then(|p| p.exit_code()) {
-                rt.singbox = None;
-                tracing::warn!("sing-box exited with {code}");
-                match rt.singbox_backoff.record_crash() {
-                    Some(delay) => rt.singbox_retry_at = Some(Instant::now() + delay),
-                    None => error = Some(("vpn", "vpn_crashed".into())),
-                }
-            }
-            if rt.singbox.is_none() && rt.singbox_retry_at.map(|t| Instant::now() >= t).unwrap_or(false) {
-                rt.singbox_retry_at = None;
-                rt.singbox_config.clear();
-                need_reconcile = true;
-            }
-        }
-        if let Some((which, code)) = error {
+            let rt = &mut *rt;
+            let mut due = false;
+            for (name, code, child) in
+                [("bypass", "winws2_crashed", &mut rt.winws2), ("vpn", "vpn_crashed", &mut rt.singbox)]
             {
-                let mut s = store.status.write().await;
-                if which == "bypass" {
-                    s.bypass_error = Some(code);
-                } else {
-                    s.vpn_error = Some(code);
+                // Crash counters reset only after a child stayed up for a while (Section 5.7).
+                if child.process.is_some() && child.started.is_some_and(|t| t.elapsed() >= STABLE_AFTER) {
+                    child.backoff.record_stable();
+                    child.started = None;
                 }
+                if let Some(exit) = child.process.as_mut().and_then(|p| p.exit_code()) {
+                    let tail = child.process.take().map(|p| p.tail().join(" | ")).unwrap_or_default();
+                    let tail = reopen_core::redact::redact_secrets(&tail, &[]);
+                    tracing::warn!("{name} engine exited with {exit}: {tail}");
+                    child.failed(code, false);
+                    if child.error.is_some() {
+                        crashed.push(name);
+                    }
+                }
+                due |= child.process.is_none() && child.retry_at.is_some() && child.retry_is_due();
             }
-            store.log_redacted("error", &format!("{which} engine keeps crashing")).await;
-            store.broadcast_status().await;
+            due
+        };
+        for name in &crashed {
+            store.log_redacted("error", &format!("{name} engine keeps crashing")).await;
         }
-        if need_reconcile {
-            let (scanning, bypass_on, vpn_on) = {
-                let s = store.status.read().await;
-                (s.scanning, s.bypass_on, s.vpn_on)
-            };
-            if !scanning && (bypass_on || vpn_on) {
-                self.reconcile(store).await;
-            }
-        }
-    }
-
-    /// Every 10 minutes while bypass is on: light probe of enabled bypassed services.
-    /// Two failures in a row trigger a background re-pick for that service (Section 5.7).
-    pub async fn auto_check_tick(self: &Arc<Self>, store: &Arc<ServiceStateStore>) {
-        if !self.live {
-            return;
-        }
-        {
-            let mut last = self.last_auto_check.lock().unwrap();
-            if last.map(|t| t.elapsed() < Duration::from_secs(600)).unwrap_or(false) {
-                return;
-            }
-            *last = Some(Instant::now());
-        }
-        let st = store.status.read().await.clone();
-        if !st.bypass_on || st.scanning || st.game_pause_active.is_some() || !st.settings.auto_check {
-            return;
-        }
-        let client = plain_client();
-        let mut repick: Vec<String> = Vec::new();
-        let country = st
-            .settings
-            .country_override
-            .clone()
-            .unwrap_or_else(|| st.network.country_code.clone());
-        let mut checks: Vec<ScanTarget> = Vec::new();
-        for rs in st.services.values() {
-            if !rs.enabled
-                || rs.route != ServiceRoute::Bypass
-                || !matches!(rs.state, ServiceState::Ok | ServiceState::Direct)
-            {
-                continue;
-            }
-            let Some(svc) = self.service(&rs.id) else { continue };
-            if !svc.regions.contains_key(&country) {
-                continue;
-            }
-            checks.push(ScanTarget {
-                id: svc.id.clone(),
-                is_custom: false,
-                infra_group: svc.infra_group.clone(),
-                endpoints: svc.test_endpoints.iter().take(1).cloned().collect(),
-                vpn_route: false,
-                throttle_kbps: None,
-            });
-        }
-        for cd in &st.custom_domains {
-            if cd.enabled && cd.route == ServiceRoute::Bypass && matches!(cd.state, ServiceState::Ok | ServiceState::Direct) {
-                checks.push(ScanTarget {
-                    id: format!("domain:{}", cd.domain),
-                    is_custom: true,
-                    infra_group: format!("custom:{}", cd.domain),
-                    endpoints: vec![format!("https://{}/", cd.domain)],
-                    vpn_route: false,
-                    throttle_kbps: None,
-                });
-            }
-        }
-        for t in checks {
-            if store.status.read().await.scanning {
-                return;
-            }
-            let r = self.resolve_target(&client, &t).await;
-            let probes = self.probe_endpoints(&t, &r, TlsVer::Chrome).await;
-            let ok = !probes.is_empty() && probes.iter().all(dl_ok);
-            let mut tracker = self.auto_check.lock().unwrap();
-            if tracker.record_probe(&t.id, ok) {
-                tracker.record_probe(&t.id, true); // reset: one re-pick per streak
-                repick.push(t.id.clone());
-            }
-        }
-        for id in repick {
-            store.log_redacted("info", "Auto-check: re-picking a strategy").await;
-            let _ = store.events.send(ServiceEvent::Notification {
-                code: "auto_repick".into(),
-                service_id: Some(id.clone()),
-            });
-            if store.begin_scan().await {
-                self.run_scan(store, ScanScope::Single, ScanDepth::Fast, Some(id.clone()))
-                    .await;
-                let state = store
-                    .status
-                    .read()
-                    .await
-                    .services
-                    .get(&id)
-                    .map(|s| s.state);
-                let _ = store.events.send(ServiceEvent::Notification {
-                    code: if state == Some(ServiceState::Ok) {
-                        "service_recovered".into()
-                    } else {
-                        "service_broken".into()
-                    },
-                    service_id: Some(id),
-                });
-            }
+        // Also shows the error of a crashed one.
+        if restart_due || !crashed.is_empty() {
+            self.reconcile(store).await;
         }
     }
 
@@ -2460,7 +1467,7 @@ impl Engine {
             return;
         }
         let Some(key) = catalog_pubkey() else { return };
-        let client = plain_client();
+        let client = self.http_client();
         let Ok(cat) = reopen_core::updater::fetch_verified_service_catalog(
             &client,
             reopen_core::updater::DEFAULT_CATALOG_MIRRORS,
@@ -2499,53 +1506,13 @@ impl Engine {
         }
     }
 
-    /// Makes the next auto-check run immediately (after wake from sleep, Section 5.7).
-    pub fn reset_auto_check_timer(&self) {
-        if let Ok(mut last) = self.last_auto_check.lock() {
-            *last = None;
-        }
-    }
-
-    /// PIDs of our own children (excluded from conflict detection).
-    /// Never waits for the engine lock (a reconcile may run for seconds).
-    pub async fn child_pids(&self) -> Vec<u32> {
-        let mut out: Vec<u32> = match self.rt.try_lock() {
-            Ok(rt) => rt.winws2.iter().chain(rt.singbox.iter()).map(|p| p.pid).collect(),
-            Err(_) => self.last_child_pids.lock().map(|v| v.clone()).unwrap_or_default(),
-        };
-        if let Ok(w) = self.worker_pids.lock() {
-            out.extend(w.iter().copied());
-        }
-        out
-    }
-
-    /// New network: DNS snapshot belongs to the old adapter set, so restore it and let
-    /// reconcile snapshot + apply again on the current adapters (Section 4.5).
-    pub async fn on_network_changed(self: &Arc<Self>, store: &Arc<ServiceStateStore>) {
-        {
-            let mut rt = self.rt.lock().await;
-            if rt.dns_applied {
-                self.restore_dns_snapshot().await;
-                rt.dns_applied = false;
-            }
-        }
-        let is_new = store.status.read().await.network.is_new_network;
-        if is_new {
-            let _ = store.events.send(ServiceEvent::Notification {
-                code: "new_network".into(),
-                service_id: None,
-            });
-        }
-        self.reconcile(store).await;
-    }
-
     pub async fn snapshot_tail(&self) -> Vec<String> {
         let rt = self.rt.lock().await;
         let mut out = Vec::new();
-        if let Some(p) = rt.winws2.as_ref() {
+        if let Some(p) = rt.winws2.process.as_ref() {
             out.extend(p.tail().into_iter().map(|l| format!("[winws2] {l}")));
         }
-        if let Some(p) = rt.singbox.as_ref() {
+        if let Some(p) = rt.singbox.process.as_ref() {
             out.extend(p.tail().into_iter().map(|l| format!("[sing-box] {l}")));
         }
         out
@@ -2555,12 +1522,14 @@ impl Engine {
     pub async fn running_summary(&self) -> String {
         let rt = self.rt.lock().await;
         format!(
-            "winws2_running={} profiles={} dns_applied={} vpn_running={} tun_ifidx={:?}",
-            rt.winws2.is_some(),
-            rt.winws2_args.iter().filter(|a| a.starts_with("--new")).count() + usize::from(!rt.winws2_args.is_empty()),
-            rt.dns_applied,
-            rt.singbox.is_some(),
-            rt.wintun_ifidx
+            "winws2_running={} profiles={} dns_applied={} vpn_running={} tun_ifidx={:?} network={}",
+            rt.winws2.process.is_some(),
+            rt.winws2.config.lines().filter(|a| a.starts_with("--new")).count()
+                + usize::from(!rt.winws2.config.is_empty()),
+            safe_dns::is_applied(&self.paths.dns_snapshot_file()),
+            rt.singbox.process.is_some(),
+            self.tun_ifidx(),
+            self.describe_adapters(),
         )
     }
 }
@@ -2568,7 +1537,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{derive_services, UserPrefs};
+    use crate::state::{derive_services, ScanResult, UserPrefs};
+    use reopen_core::scanner::rank_candidate_strategies;
 
     fn dev_paths() -> Option<Paths> {
         let install_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2611,16 +1581,6 @@ mod tests {
     }
 
     #[test]
-    fn tls_fingerprints_build() {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        for v in [TlsVer::Chrome, TlsVer::V13, TlsVer::V12] {
-            assert!(tls_config(v).is_some(), "{v:?}");
-        }
-        let chrome = rustls::crypto::aws_lc_rs::default_provider();
-        assert_eq!(chrome.kx_groups[0].name(), rustls::NamedGroup::X25519MLKEM768);
-    }
-
-    #[test]
     fn production_args_cover_services_and_voice_and_pass_allowlist() {
         let Some(paths) = dev_paths() else {
             eprintln!("resources/bin not fetched — skipping (run resources/fetch.ps1)");
@@ -2629,17 +1589,21 @@ mod tests {
         let engine = Engine::new(paths, false);
         // Vietnam: Steam etc., no voice profiles.
         let vn = status_for(&engine, "VN");
-        let args = engine.build_winws2_args(&vn, None, &[]).unwrap().unwrap();
-        eprintln!("VN ARGS:
-{}", args.join("
-"));
+        let guesses = engine.guesses(&PersistedState::default());
+        let limits = CaptureLimits::default();
+        let args = engine.build_winws2_args(&vn, &guesses, limits, &[]).unwrap().unwrap();
+        eprintln!("VN ARGS:\n{}", args.join("\n"));
         assert!(args.iter().any(|a| a.starts_with("--hostlist=")));
         assert!(!args.iter().any(|a| a == "--filter-l7=discord"));
         let hl = std::fs::read_to_string(engine.paths.hostlists_dir().join("profile-0.txt")).unwrap();
         assert!(hl.lines().any(|l| l == "steampowered.com"));
         // Russia: Discord + messengers -> Discord voice and STUN profiles.
         let ru = status_for(&engine, "RU");
-        let args = engine.build_winws2_args(&ru, Some(42), &["203.0.113.7".parse().unwrap()]).unwrap().unwrap();
+        let limits = CaptureLimits { tun_ifidx: Some(42), probe_ports: Some(PROBE_PORTS) };
+        let args = engine
+            .build_winws2_args(&ru, &guesses, limits, &["203.0.113.7".parse().unwrap()])
+            .unwrap()
+            .unwrap();
         assert!(args.iter().any(|a| a == "--filter-l7=discord"));
         assert!(args.iter().any(|a| a == "--filter-l7=stun"));
         assert!(args.iter().any(|a| a.contains("ifIdx != 42")));
@@ -2648,15 +1612,77 @@ mod tests {
     }
 
     #[test]
-    fn scan_worker_filter_fits_allowlist_with_max_ips() {
-        let Some(paths) = dev_paths() else { return };
-        let engine = Engine::new(paths, false);
-        let ips: Vec<IpAddr> = (1..=MAX_WORKER_IPS as u8)
-            .map(|i| IpAddr::V4(std::net::Ipv4Addr::new(203, 0, 113, i)))
+    fn unchecked_services_start_with_what_works_nearby() {
+        let engine = Engine::new(Paths::for_tests("guesses"), false);
+        let mut p = PersistedState::default();
+        let of = |p: &PersistedState, id: &str| {
+            engine.guesses(p).for_service(engine.service(id).unwrap()).to_string()
+        };
+        // Nothing known: the favourites of the country, and the mildest strategy elsewhere.
+        p.settings.country_override = Some("RU".into());
+        assert_eq!(of(&p, "youtube"), RU_PREFERRED[0]);
+        p.settings.country_override = Some("VN".into());
+        assert_eq!(of(&p, "steam"), engine.default_tls_strategy().id);
+        // Known: the same infrastructure first, then whatever opens most services.
+        let ok = |s: &str| ScanResult {
+            state: ServiceState::Ok,
+            strategy_id: Some(s.into()),
+            classification: None,
+            dns_blocked: false,
+            checked_at: chrono::Utc::now(),
+        };
+        let meta: Vec<&str> = engine
+            .catalog
+            .services
+            .iter()
+            .filter(|s| s.infra_group == engine.service("facebook").unwrap().infra_group)
+            .map(|s| s.id.as_str())
             .collect();
-        for strat in engine.strategies.strategies.iter().filter(|s| s.protocol == "tls") {
-            let args = compile_scan_worker_args(&engine.paths.install_dir, &engine.paths.hostlists_dir(), strat, &ips, 2);
-            assert!(args.is_ok(), "{} rejected: {:?}", strat.id, args.err());
+        assert!(meta.len() > 1, "{meta:?}");
+        let other = meta.iter().find(|id| **id != "facebook").unwrap();
+        let results = &mut p.profile_mut().results;
+        results.insert("facebook".into(), ok("tls-t2-fake-badseq"));
+        results.insert("steam".into(), ok("tls-t0-multisplit-2"));
+        results.insert("reddit".into(), ok("tls-t0-multisplit-2"));
+        assert_eq!(of(&p, other), "tls-t2-fake-badseq");
+        assert_eq!(of(&p, "medium"), "tls-t0-multisplit-2");
+        // A strategy that a newer version no longer has is not used.
+        p.profile_mut().results.values_mut().for_each(|r| r.strategy_id = Some("gone".into()));
+        assert_eq!(of(&p, "medium"), engine.default_tls_strategy().id);
+    }
+
+    #[tokio::test]
+    async fn a_stop_button_wakes_those_who_wait_and_those_who_come_later() {
+        let button = Arc::new(StopButton::default());
+        let waiting = {
+            let button = Arc::clone(&button);
+            tokio::spawn(async move { button.pressed().await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        button.press();
+        let soon = Duration::from_secs(1);
+        tokio::time::timeout(soon, waiting).await.unwrap().unwrap();
+        tokio::time::timeout(soon, button.pressed()).await.unwrap();
+        button.reset();
+        assert!(tokio::time::timeout(Duration::from_millis(20), button.pressed()).await.is_err());
+    }
+
+    #[test]
+    fn a_failed_configuration_waits_and_another_one_does_not() {
+        let mut child = Child { config: "a".into(), ..Default::default() };
+        child.failed("driver_failed", true);
+        assert_eq!(child.error.as_deref(), Some("driver_failed"));
+        assert!(!child.may_start("a"));
+        assert!(child.may_start("b"));
+        child.reset();
+        assert!(child.may_start("a") && child.error.is_none());
+        // A crash is reported only when the quick restarts did not help.
+        for _ in 0..3 {
+            child.failed("winws2_crashed", false);
+            assert_eq!(child.error, None);
         }
+        child.failed("winws2_crashed", false);
+        assert!(child.error.is_some() && child.retry_at.is_some());
     }
 }

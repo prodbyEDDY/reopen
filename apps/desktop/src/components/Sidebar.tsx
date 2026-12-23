@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowUpRight, Power, Radar, Globe, Shield, Settings, Download, LifeBuoy, LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { UpdateStatus } from '@/store/useAppStore';
 import { StatusBadge, BadgeVariant } from './StatusBadge';
 
 export type NavTab = 'home' | 'scan' | 'services' | 'vpn' | 'settings' | 'help';
@@ -11,11 +12,17 @@ interface SidebarProps {
   statusVariant: BadgeVariant;
   statusLabel: string;
   statusIcon?: 'auto' | 'shield' | 'spinner' | 'game' | 'none';
-  updateVersion?: string | null;
-  /** Installer already downloaded in the background ("Automatic" updates). */
-  updateReady?: boolean;
-  updateInstalling?: boolean;
+  update?: UpdateStatus | null;
   onInstallUpdate?: () => void;
+}
+
+/** What the update card says under the version. */
+function updateHint(update: UpdateStatus): { key: string; percent?: number } {
+  if (update.percent !== null) return { key: 'update.downloading', percent: update.percent };
+  if (update.installing) return { key: 'update.starting' };
+  if (update.ready) return { key: 'update.readyHint' };
+  if (update.error === 'download_failed') return { key: 'update.retryHint' };
+  return { key: 'update.installHint' };
 }
 
 const NAV_ITEMS: { id: NavTab; key: string; icon: React.ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
@@ -32,12 +39,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   statusVariant,
   statusLabel,
   statusIcon = 'auto',
-  updateVersion,
-  updateReady = false,
-  updateInstalling = false,
+  update,
   onInstallUpdate,
 }) => {
   const { t } = useTranslation();
+  const updateBusy = Boolean(update && (update.installing || update.percent !== null));
+  const hint = update ? updateHint(update) : null;
 
   return (
     <aside
@@ -153,12 +160,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <LifeBuoy size={15} strokeWidth={1.5} />
           <span>{t('nav.help')}</span>
         </button>
-        {updateVersion && (
+        {update?.version && hint && (
           <button
             type="button"
             onClick={onInstallUpdate}
-            disabled={updateInstalling}
-            aria-busy={updateInstalling}
+            disabled={update.installing}
+            aria-busy={updateBusy}
             style={{
               width: '100%',
               padding: '8px 10px',
@@ -168,24 +175,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               alignItems: 'center',
               justifyContent: 'space-between',
               textAlign: 'left',
-              cursor: updateInstalling ? 'default' : 'pointer',
+              cursor: update.installing ? 'default' : 'pointer',
             }}
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-primary)' }}>
-                {t('app.updateAvailable', { version: updateVersion })}
+                {t('update.available', { version: update.version })}
               </span>
               <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
-                {t(
-                  updateInstalling
-                    ? 'app.updateInstalling'
-                    : updateReady
-                      ? 'app.updateReadyHint'
-                      : 'app.updateInstallHint',
-                )}
+                {t(hint.key, { percent: hint.percent })}
               </span>
             </div>
-            {updateInstalling ? (
+            {updateBusy ? (
               <LoaderCircle
                 size={13}
                 strokeWidth={1.5}
